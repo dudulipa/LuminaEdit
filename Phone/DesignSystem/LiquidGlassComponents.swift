@@ -9,6 +9,12 @@ public struct LuminaGlassSurfaceModifier<S: InsettableShape>: ViewModifier {
     let interactive: Bool
     let tint: Color?
 
+    public nonisolated init(shape: S, interactive: Bool, tint: Color?) {
+        self.shape = shape
+        self.interactive = interactive
+        self.tint = tint
+    }
+
     public func body(content: Content) -> some View {
         let palette = theme.palette
         let metrics = theme.metrics
@@ -45,7 +51,7 @@ public struct LuminaGlassSurfaceModifier<S: InsettableShape>: ViewModifier {
 }
 
 public extension View {
-    func luminaGlass<S: InsettableShape>(
+    nonisolated func luminaGlass<S: InsettableShape>(
         in shape: S,
         interactive: Bool = false,
         tint: Color? = nil
@@ -53,11 +59,11 @@ public extension View {
         modifier(LuminaGlassSurfaceModifier(shape: shape, interactive: interactive, tint: tint))
     }
 
-    func luminaGlassCapsule(interactive: Bool = false, tint: Color? = nil) -> some View {
+    nonisolated func luminaGlassCapsule(interactive: Bool = false, tint: Color? = nil) -> some View {
         luminaGlass(in: Capsule(), interactive: interactive, tint: tint)
     }
 
-    func luminaGlassCard(cornerRadius: CGFloat, interactive: Bool = false, tint: Color? = nil) -> some View {
+    nonisolated func luminaGlassCard(cornerRadius: CGFloat, interactive: Bool = false, tint: Color? = nil) -> some View {
         luminaGlass(in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous), interactive: interactive, tint: tint)
     }
 }

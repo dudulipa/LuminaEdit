@@ -93,16 +93,17 @@ public struct DeviceGalleryView: View {
     private var galleryHeader: some View {
         let palette = theme.palette
         let metrics = theme.metrics
+        let typography = theme.typography
 
         return VStack(alignment: .leading, spacing: metrics.spacingSM) {
             HStack(alignment: .center, spacing: metrics.spacingSM) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Galeria")
-                        .font(theme.typography.screenTitle)
+                        .font(typography.screenTitle)
                         .foregroundStyle(palette.textPrimary)
 
                     Text("\(filteredItems.count) fotografias")
-                        .font(theme.typography.telemetrySmall)
+                        .font(typography.telemetrySmall)
                         .foregroundStyle(palette.textTertiary)
                 }
 
@@ -111,9 +112,9 @@ public struct DeviceGalleryView: View {
                 PhotosPicker(selection: $pickerItem, matching: .images, photoLibrary: .shared()) {
                     HStack(spacing: 6) {
                         Image(systemName: "photo.badge.plus")
-                            .font(theme.typography.captionEmphasized)
+                            .font(typography.captionEmphasized)
                         Text("Seletor")
-                            .font(theme.typography.captionEmphasized)
+                            .font(typography.captionEmphasized)
                     }
                     .foregroundStyle(palette.textPrimary)
                     .padding(.horizontal, metrics.spacingSM)

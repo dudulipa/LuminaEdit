@@ -149,6 +149,7 @@ public struct MainTabShell: View {
     private var floatingLiquidGlassDock: some View {
         let palette = theme.palette
         let metrics = theme.metrics
+        let typography = theme.typography
 
         return LuminaGlassGroup(spacing: metrics.spacingSM) {
             HStack(spacing: metrics.spacingSM) {
@@ -164,11 +165,11 @@ public struct MainTabShell: View {
                         } label: {
                             HStack(spacing: 6) {
                                 Image(systemName: tab.iconName)
-                                    .font(theme.typography.label)
+                                    .font(typography.label)
                                     .symbolVariant(isSelected ? .fill : .none)
 
                                 Text(tab.title)
-                                    .font(theme.typography.label)
+                                    .font(typography.label)
                                     .lineLimit(1)
                                     .minimumScaleFactor(0.8)
                             }
@@ -201,7 +202,7 @@ public struct MainTabShell: View {
                 // Detached Liquid Glass quick-import orb (native iOS 26 separated action pattern)
                 PhotosPicker(selection: $quickPickerItem, matching: .images, photoLibrary: .shared()) {
                     Image(systemName: "plus")
-                        .font(theme.typography.sectionTitle)
+                        .font(typography.sectionTitle)
                         .foregroundStyle(palette.accent)
                         .frame(width: metrics.dockHeight, height: metrics.dockHeight)
                         .contentShape(Circle())
