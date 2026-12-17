@@ -1,0 +1,104 @@
+name: LuminaEdit
+options:
+  bundleIdPrefix: com.lumina7v3q9k5r2n
+  deploymentTarget:
+    iOS: "26.0"
+  xcodeVersion: "26.6"
+  createIntermediateGroups: true
+  generateEmptyDirectories: false
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    IPHONEOS_DEPLOYMENT_TARGET: "26.0"
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    GENERATE_INFOPLIST_FILE: NO
+
+targets:
+  LuminaEditShared:
+    type: library.static
+    platform: iOS
+    sources:
+      - path: Shared
+        type: group
+    settings:
+      base:
+        PRODUCT_NAME: LuminaEditShared
+        PRODUCT_MODULE_NAME: LuminaEditShared
+        DEFINES_MODULE: YES
+        SKIP_INSTALL: YES
+
+  LuminaEdit:
+    type: application
+    platform: iOS
+    sources:
+      - path: Phone
+        type: group
+        excludes:
+          - "Info.plist"
+          - "LuminaEdit.entitlements"
+    dependencies:
+      - target: LuminaEditShared
+        embed: false
+    settings:
+      base:
+        PRODUCT_NAME: LuminaEdit
+        PRODUCT_BUNDLE_IDENTIFIER: com.lumina7v3q9k5r2n.edit
+        INFOPLIST_FILE: Phone/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Phone/LuminaEdit.entitlements
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        SWIFT_EMIT_LOC_STRINGS: YES
+        SUPPORTS_MACCATALYST: NO
+        SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
+        MTL_ENABLE_DEBUG_INFO: NO
+      configs:
+        Debug:
+          SWIFT_OPTIMIZATION_LEVEL: "-Onone"
+        Release:
+          SWIFT_OPTIMIZATION_LEVEL: "-O"
+          SWIFT_COMPILATION_MODE: wholemodule
+
+  LuminaEditSharedTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Tests/LuminaEditSharedTests
+        type: group
+    dependencies:
+      - target: LuminaEditShared
+        embed: false
+    settings:
+      base:
+        PRODUCT_NAME: LuminaEditSharedTests
+        PRODUCT_BUNDLE_IDENTIFIER: com.lumina7v3q9k5r2n.edit.sharedtests
+        GENERATE_INFOPLIST_FILE: YES
+
+schemes:
+  LuminaEdit:
+    build:
+      targets:
+        LuminaEditShared: all
+        LuminaEdit: all
+        LuminaEditSharedTests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - LuminaEditSharedTests
+    archive:
+      config: Release
+
+  LuminaEditSharedTests:
+    build:
+      targets:
+        LuminaEditShared: all
+        LuminaEditSharedTests: [test]
+    test:
+      config: Debug
+      targets:
+        - LuminaEditSharedTests

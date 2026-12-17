@@ -1,0 +1,28 @@
+# Xcode & XcodeGen
+*.xcodeproj/
+*.xcworkspace/
+!*.xcworkspace/contents.xcworkspacedata
+DerivedData/
+build/
+*.ipa
+*.dSYM.zip
+*.dSYM
+*.mobileprovision
+*.p12
+*.cer
+*.pem
+*.key
+
+# CI Artifacts & Local Exports
+ci-screenshots/
+xtool-sign/
+
+# macOS / Windows / Editors
+.DS_Store
+Thumbs.db
+Desktop.ini
+.vscode/
+.idea/
+*.swp
+*.swo
+*~

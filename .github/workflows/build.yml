@@ -1,0 +1,303 @@
+name: LuminaEdit iOS CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  unit-tests:
+    name: Unit Tests (LuminaEditSharedTests)
+    runs-on: macos-26
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Select Xcode 26.6
+        run: |
+          sudo xcode-select -s /Applications/Xcode_26.6.app
+          xcodebuild -version
+
+      - name: Architecture & Privacy Guardrails
+        run: |
+          set -euo pipefail
+          echo "Checking Shared/ import isolation..."
+          BAD_IMPORTS=$(grep -rnE '^import[[:space:]]+(UIKit|SwiftUI|CoreImage|Metal|MetalKit|Photos|PhotosUI|SwiftData)' Shared/ || true)
+          if [ -n "$BAD_IMPORTS" ]; then
+            echo "Forbidden imports found in Shared/:"
+            echo "$BAD_IMPORTS"
+            exit 1
+          fi
+          echo "Checking Info.plist for forbidden UIDesignRequiresCompatibility..."
+          if grep -q "UIDesignRequiresCompatibility" Phone/Info.plist project.yml; then
+            echo "UIDesignRequiresCompatibility must NOT be present!"
+            exit 1
+          fi
+          echo "All architecture guardrails passed."
+
+      - name: Install XcodeGen
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen --version
+
+      - name: Generate Xcode Project
+        run: xcodegen generate
+
+      - name: Select iOS 26+ Simulator & Run Unit Tests
+        run: |
+          set -o pipefail
+          SIM_UDID=$(python3 - <<'PY'
+          import json, subprocess, sys
+          data = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"]))
+          candidates = []
+          for runtime, devices in data.get("devices", {}).items():
+              if "iOS" not in runtime:
+                  continue
+              for d in devices:
+                  if d.get("isAvailable") and "iPhone" in d.get("name", ""):
+                      candidates.append((runtime, d["name"], d["udid"]))
+          candidates.sort(key=lambda x: (x[0], "Pro" in x[1], x[1]), reverse=True)
+          if not candidates:
+              sys.exit("No available iPhone simulator found")
+          print(candidates[0][2])
+          PY
+          )
+          echo "Selected Simulator UDID: $SIM_UDID"
+          xcrun simctl boot "$SIM_UDID" || true
+          xcrun simctl bootstatus "$SIM_UDID" -b
+
+          xcodebuild test \
+            -project LuminaEdit.xcodeproj \
+            -scheme LuminaEditSharedTests \
+            -destination "id=$SIM_UDID" \
+            -derivedDataPath build/DerivedDataTests \
+            CODE_SIGNING_ALLOWED=NO \
+            2>&1 | tee unit-tests.log
+
+      - name: Upload Unit Test Log on Failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-tests-failure-log
+          path: unit-tests.log
+          if-no-files-found: ignore
+
+  build-ipa:
+    name: Build Unsigned IPA (xtool ready)
+    runs-on: macos-26
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Select Xcode 26.6
+        run: |
+          sudo xcode-select -s /Applications/Xcode_26.6.app
+          xcodebuild -version
+
+      - name: Install XcodeGen & ldid
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          if ! command -v ldid >/dev/null 2>&1; then
+            brew install ldid
+          fi
+          xcodegen --version
+          which ldid
+
+      - name: Generate Xcode Project
+        run: xcodegen generate
+
+      - name: Build Release App (generic/platform=iOS)
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project LuminaEdit.xcodeproj \
+            -scheme LuminaEdit \
+            -configuration Release \
+            -destination "generic/platform=iOS" \
+            -derivedDataPath build/DerivedDataIPA \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            2>&1 | tee build-ipa.log
+
+      - name: Inject Entitlements (ldid) & Package IPA
+        run: |
+          set -euo pipefail
+          APP_PATH="build/DerivedDataIPA/Build/Products/Release-iphoneos/LuminaEdit.app"
+          test -d "$APP_PATH"
+
+          rm -rf Payload LuminaEdit.ipa
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/LuminaEdit.app
+
+          echo "Injecting entitlements into Payload/LuminaEdit.app/LuminaEdit..."
+          ldid -SPhone/LuminaEdit.entitlements Payload/LuminaEdit.app/LuminaEdit
+
+          echo "Verifying injected entitlements (ldid -e):"
+          ldid -e Payload/LuminaEdit.app/LuminaEdit
+
+          zip -qry LuminaEdit.ipa Payload
+          ls -lh LuminaEdit.ipa
+
+      - name: Upload LuminaEdit.ipa
+        uses: actions/upload-artifact@v4
+        with:
+          name: LuminaEdit-ipa
+          path: LuminaEdit.ipa
+
+      - name: Upload Build Log on Failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-ipa-failure-log
+          path: build-ipa.log
+          if-no-files-found: ignore
+
+  simulator-screenshots:
+    name: Simulator Screenshots Matrix
+    runs-on: macos-26
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Select Xcode 26.6
+        run: |
+          sudo xcode-select -s /Applications/Xcode_26.6.app
+          xcodebuild -version
+
+      - name: Install XcodeGen
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+
+      - name: Generate Xcode Project
+        run: xcodegen generate
+
+      - name: Boot iOS 26+ iPhone Simulator & Build App
+        run: |
+          set -o pipefail
+          SIM_UDID=$(python3 - <<'PY'
+          import json, subprocess, sys
+          data = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"]))
+          candidates = []
+          for runtime, devices in data.get("devices", {}).items():
+              if "iOS" not in runtime:
+                  continue
+              for d in devices:
+                  if d.get("isAvailable") and "iPhone" in d.get("name", ""):
+                      is_pro = ("Pro" in d["name"]) and ("Max" not in d["name"])
+                      candidates.append((runtime, is_pro, d["name"], d["udid"]))
+          candidates.sort(key=lambda x: (x[0], x[1], x[2]), reverse=True)
+          if not candidates:
+              sys.exit("No available iPhone simulator found")
+          print(candidates[0][3])
+          PY
+          )
+          echo "SIM_UDID=$SIM_UDID" >> "$GITHUB_ENV"
+          echo "Booting simulator $SIM_UDID..."
+          xcrun simctl boot "$SIM_UDID" || true
+          xcrun simctl bootstatus "$SIM_UDID" -b
+          xcrun simctl status_bar "$SIM_UDID" override \
+            --time "9:41" \
+            --batteryState charged \
+            --batteryLevel 100 \
+            --wifiBars 3 \
+            --cellularBars 4
+
+          xcodebuild build \
+            -project LuminaEdit.xcodeproj \
+            -scheme LuminaEdit \
+            -configuration Debug \
+            -sdk iphonesimulator \
+            -destination "id=$SIM_UDID" \
+            -derivedDataPath build/DerivedDataSim \
+            CODE_SIGNING_ALLOWED=NO \
+            2>&1 | tee simulator-build.log
+
+          APP_PATH="build/DerivedDataSim/Build/Products/Debug-iphonesimulator/LuminaEdit.app"
+          test -d "$APP_PATH"
+          xcrun simctl install "$SIM_UDID" "$APP_PATH"
+
+      - name: Capture Theme, Feature & Accessibility Screenshots
+        run: |
+          set -euo pipefail
+          BUNDLE_ID="com.lumina7v3q9k5r2n.edit"
+          mkdir -p screenshots
+
+          capture() {
+            local file="$1"
+            local appearance="$2"
+            local tab="$3"
+            local theme="$4"
+            local scenario="${5:-}"
+
+            xcrun simctl terminate "$SIM_UDID" "$BUNDLE_ID" 2>/dev/null || true
+            xcrun simctl ui "$SIM_UDID" appearance "$appearance"
+
+            if [ -n "$scenario" ]; then
+              xcrun simctl launch "$SIM_UDID" "$BUNDLE_ID" \
+                -useMockData \
+                -initialTab "$tab" \
+                -appTheme "$theme" \
+                -mockScenario "$scenario"
+            else
+              xcrun simctl launch "$SIM_UDID" "$BUNDLE_ID" \
+                -useMockData \
+                -initialTab "$tab" \
+                -appTheme "$theme"
+            fi
+
+            sleep 4
+            xcrun simctl io "$SIM_UDID" screenshot "screenshots/${file}.png"
+            echo "Captured screenshots/${file}.png"
+          }
+
+          # Standard Dynamic Type (large)
+          xcrun simctl ui "$SIM_UDID" content_size large
+
+          # Home across all 3 calibrated themes
+          capture "01_home_light" "light" "home" "light"
+          capture "02_home_darkGray" "dark" "home" "darkGray"
+          capture "03_home_megaDark" "dark" "home" "megaDark"
+
+          # Device Gallery & Edits Library
+          capture "04_device_darkGray" "dark" "device" "darkGray"
+          capture "05_device_light" "light" "device" "light"
+          capture "06_edits_darkGray" "dark" "edits" "darkGray"
+          capture "07_edits_megaDark" "dark" "edits" "megaDark"
+
+          # Editor Scenarios (Adjustments, Styles 2D Pad, Presets, Crop, Export)
+          capture "08_editor_adjustments_darkGray" "dark" "editor" "darkGray" "adjustments"
+          capture "09_editor_stylesPad_darkGray" "dark" "editor" "darkGray" "stylesPad"
+          capture "10_editor_stylesPad_light" "light" "editor" "light" "stylesPad"
+          capture "11_editor_presets_darkGray" "dark" "editor" "darkGray" "presets"
+          capture "12_editor_crop_megaDark" "dark" "editor" "megaDark" "crop"
+          capture "13_editor_export_darkGray" "dark" "editor" "darkGray" "export"
+
+          # Accessibility Dynamic Type (UICTContentSizeCategoryAccessibilityL)
+          xcrun simctl ui "$SIM_UDID" content_size accessibility-large
+          capture "14_a11y_home_darkGray" "dark" "home" "darkGray"
+          capture "15_a11y_editor_adjustments_darkGray" "dark" "editor" "darkGray" "adjustments"
+
+          ls -lh screenshots/
+
+      - name: Upload Simulator Screenshots
+        uses: actions/upload-artifact@v4
+        with:
+          name: simulator-screenshots
+          path: screenshots/
+
+      - name: Upload Simulator Build Log on Failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: simulator-screenshots-failure-log
+          path: simulator-build.log
+          if-no-files-found: ignore
