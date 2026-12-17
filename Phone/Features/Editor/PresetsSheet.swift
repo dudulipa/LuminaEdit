@@ -232,29 +232,32 @@ public struct PresetsSheet: View {
             applyPreset(preset)
         } label: {
             VStack(alignment: .leading, spacing: 5) {
-                ZStack(alignment: .topLeading) {
-                    if let thumb = presetThumbnails[preset.id] {
-                        Image(uiImage: thumb)
-                            .resizable()
-                            .aspectRatio(contentMode: .fill)
-                    } else {
-                        Rectangle().fill(palette.surfaceElevated)
+                Color.clear
+                    .frame(width: 84, height: 84)
+                    .background {
+                        if let thumb = presetThumbnails[preset.id] {
+                            Image(uiImage: thumb)
+                                .resizable()
+                                .aspectRatio(contentMode: .fill)
+                        } else {
+                            palette.surfaceElevated
+                        }
                     }
-
-                    Text(preset.sourceKind.badgeLabel)
-                        .font(theme.typography.badgeMicro)
-                        .foregroundStyle(palette.textOnPhoto)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 3)
-                        .background(palette.photoScrimBottom.opacity(0.75), in: Capsule())
-                        .padding(6)
-                }
-                .frame(width: 84, height: 84)
-                .clipShape(RoundedRectangle(cornerRadius: metrics.radiusSM, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: metrics.radiusSM, style: .continuous)
-                        .strokeBorder(isSelected ? palette.accent : palette.hairline, lineWidth: isSelected ? 2.0 : metrics.hairline)
-                )
+                    .clipped()
+                    .overlay(alignment: .topLeading) {
+                        Text(preset.sourceKind.badgeLabel)
+                            .font(theme.typography.badgeMicro)
+                            .foregroundStyle(palette.textOnPhoto)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 3)
+                            .background(palette.photoScrimBottom.opacity(0.75), in: Capsule())
+                            .padding(6)
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: metrics.radiusSM, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: metrics.radiusSM, style: .continuous)
+                            .strokeBorder(isSelected ? palette.accent : palette.hairline, lineWidth: isSelected ? 2.0 : metrics.hairline)
+                    )
 
                 Text(preset.name)
                     .font(theme.typography.captionEmphasized)

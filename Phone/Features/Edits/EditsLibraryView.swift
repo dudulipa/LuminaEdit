@@ -116,38 +116,40 @@ public struct EditsLibraryView: View {
                 Haptics.lightTap()
                 onOpenProject(project)
             } label: {
-                ZStack(alignment: .topLeading) {
-                    if let img = thumbnails[project.id] {
-                        Image(uiImage: img)
-                            .resizable()
-                            .aspectRatio(contentMode: .fill)
-                    } else {
-                        Rectangle().fill(palette.surfaceElevated)
-                    }
-
-                    // Top tags + favorite indicator
-                    HStack {
-                        if let firstTag = project.recipe.summaryTags.first {
-                            LuminaTelemetryBadge(firstTag, overPhoto: true)
-                        }
-                        Spacer()
-                        if project.isFavorite {
-                            Image(systemName: "heart.fill")
-                                .font(theme.typography.badgeMicro)
-                                .foregroundStyle(palette.accent)
-                                .padding(6)
-                                .background(palette.photoScrimBottom.opacity(0.65), in: Circle())
+                Color.clear
+                    .frame(height: 186)
+                    .frame(maxWidth: .infinity)
+                    .background {
+                        if let img = thumbnails[project.id] {
+                            Image(uiImage: img)
+                                .resizable()
+                                .aspectRatio(contentMode: .fill)
+                        } else {
+                            palette.surfaceElevated
                         }
                     }
-                    .padding(8)
-                }
-                .frame(height: 186)
-                .frame(maxWidth: .infinity)
-                .clipShape(RoundedRectangle(cornerRadius: metrics.radiusMD, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: metrics.radiusMD, style: .continuous)
-                        .strokeBorder(palette.hairline, lineWidth: metrics.hairline)
-                )
+                    .clipped()
+                    .overlay(alignment: .topLeading) {
+                        HStack {
+                            if let firstTag = project.recipe.summaryTags.first {
+                                LuminaTelemetryBadge(firstTag, overPhoto: true)
+                            }
+                            Spacer()
+                            if project.isFavorite {
+                                Image(systemName: "heart.fill")
+                                    .font(theme.typography.badgeMicro)
+                                    .foregroundStyle(palette.accent)
+                                    .padding(6)
+                                    .background(palette.photoScrimBottom.opacity(0.65), in: Circle())
+                            }
+                        }
+                        .padding(8)
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: metrics.radiusMD, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: metrics.radiusMD, style: .continuous)
+                            .strokeBorder(palette.hairline, lineWidth: metrics.hairline)
+                    )
             }
             .buttonStyle(.plain)
 

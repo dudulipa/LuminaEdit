@@ -20,6 +20,7 @@ public struct MainTabShell: View {
     @Environment(ThemeManager.self) private var theme
     @Environment(PhotoLibraryService.self) private var photoService
     @Environment(ProjectRepository.self) private var repository
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     let launchConfig: LaunchConfiguration
 
@@ -168,10 +169,12 @@ public struct MainTabShell: View {
                                     .font(typography.label)
                                     .symbolVariant(isSelected ? .fill : .none)
 
-                                Text(tab.title)
-                                    .font(typography.label)
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.8)
+                                if !dynamicTypeSize.isAccessibilitySize {
+                                    Text(tab.title)
+                                        .font(typography.label)
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.8)
+                                }
                             }
                             .foregroundStyle(isSelected ? palette.textPrimary : palette.textSecondary)
                             .padding(.horizontal, metrics.spacingSM)

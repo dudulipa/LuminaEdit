@@ -20,6 +20,7 @@ private enum AdjustmentGroup: String, CaseIterable, Identifiable {
 /// One-handed precision adjustment tray organized across Light, Color, and Detail.
 public struct AdjustmentsSheet: View {
     @Environment(ThemeManager.self) private var theme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     @Binding var recipe: EditRecipe
     let onCommit: () -> Void
@@ -68,12 +69,15 @@ public struct AdjustmentsSheet: View {
                             activeGroup = group
                         }
                     } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: group.iconName)
-                                .font(theme.typography.captionEmphasized)
+                        HStack(spacing: 5) {
+                            if !dynamicTypeSize.isAccessibilitySize {
+                                Image(systemName: group.iconName)
+                                    .font(theme.typography.captionEmphasized)
+                            }
                             Text(group.rawValue)
                                 .font(theme.typography.captionEmphasized)
                                 .lineLimit(1)
+                                .minimumScaleFactor(0.75)
                             if groupHasEdits(group) {
                                 Circle()
                                     .fill(palette.accent)

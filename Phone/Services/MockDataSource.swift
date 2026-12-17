@@ -398,18 +398,21 @@ public final class MockDataSource: @unchecked Sendable {
             bottomColor: UIColor(red: 0.56, green: 0.44, blue: 0.44, alpha: 0.95)
         )
 
-        // Warm valley mist band
+        // Warm valley mist band (clipped strictly to valley band)
+        cg.saveGState()
+        cg.clip(to: CGRect(x: 0, y: h * 0.52, width: w, height: h * 0.20))
         drawGradient(
             cg,
             colors: [
                 UIColor(red: 0.92, green: 0.66, blue: 0.45, alpha: 0.0),
-                UIColor(red: 0.92, green: 0.66, blue: 0.45, alpha: 0.32),
+                UIColor(red: 0.92, green: 0.66, blue: 0.45, alpha: 0.34),
                 UIColor(red: 0.18, green: 0.18, blue: 0.24, alpha: 0.0)
             ],
             locations: [0.0, 0.5, 1.0],
             start: CGPoint(x: 0, y: h * 0.52),
             end: CGPoint(x: 0, y: h * 0.72)
         )
+        cg.restoreGState()
 
         // Midground jagged peak with warm sunlit flank
         drawMountainRidge(
@@ -427,12 +430,14 @@ public final class MockDataSource: @unchecked Sendable {
             bottomColor: UIColor(red: 0.05, green: 0.06, blue: 0.09, alpha: 1)
         )
 
-        // Reflective water shimmer in lower foreground
+        // Reflective water shimmer clipped strictly to lower foreground lake
+        cg.saveGState()
+        cg.clip(to: CGRect(x: 0, y: h * 0.80, width: w, height: h * 0.20))
         drawGradient(
             cg,
             colors: [
                 UIColor(red: 0.10, green: 0.12, blue: 0.18, alpha: 1),
-                UIColor(red: 0.24, green: 0.20, blue: 0.22, alpha: 1),
+                UIColor(red: 0.26, green: 0.21, blue: 0.23, alpha: 1),
                 UIColor(red: 0.06, green: 0.07, blue: 0.10, alpha: 1)
             ],
             locations: [0.0, 0.45, 1.0],
@@ -443,9 +448,10 @@ public final class MockDataSource: @unchecked Sendable {
             cg,
             center: CGPoint(x: w * 0.62, y: h * 0.88),
             radius: w * 0.34,
-            inner: UIColor(red: 0.94, green: 0.66, blue: 0.40, alpha: 0.38),
+            inner: UIColor(red: 0.96, green: 0.68, blue: 0.40, alpha: 0.55),
             outer: UIColor(red: 0.94, green: 0.66, blue: 0.40, alpha: 0.0)
         )
+        cg.restoreGState()
     }
 
     private func drawMountainRidge(
@@ -642,7 +648,9 @@ public final class MockDataSource: @unchecked Sendable {
         let w = size.width, h = size.height
         let horizonY = h * 0.56
 
-        // Sky
+        // Sky (clipped above horizon)
+        cg.saveGState()
+        cg.clip(to: CGRect(x: 0, y: 0, width: w, height: horizonY))
         drawGradient(
             cg,
             colors: [
@@ -655,8 +663,11 @@ public final class MockDataSource: @unchecked Sendable {
             start: CGPoint(x: 0, y: 0),
             end: CGPoint(x: 0, y: horizonY)
         )
+        cg.restoreGState()
 
-        // Ocean reflection
+        // Ocean reflection (clipped below horizon)
+        cg.saveGState()
+        cg.clip(to: CGRect(x: 0, y: horizonY, width: w, height: h - horizonY))
         drawGradient(
             cg,
             colors: [
@@ -668,6 +679,7 @@ public final class MockDataSource: @unchecked Sendable {
             start: CGPoint(x: 0, y: horizonY),
             end: CGPoint(x: 0, y: h)
         )
+        cg.restoreGState()
 
         // Glowing sun reflection shimmer on water
         drawRadialGlow(

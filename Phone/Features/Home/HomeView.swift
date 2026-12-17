@@ -233,32 +233,34 @@ public struct HomeView: View {
                             openWithStyle(style)
                         } label: {
                             VStack(alignment: .leading, spacing: 6) {
-                                ZStack(alignment: .bottomLeading) {
-                                    if let img = stylePreviews[style] {
-                                        Image(uiImage: img)
-                                            .resizable()
-                                            .aspectRatio(contentMode: .fill)
-                                    } else {
-                                        Rectangle().fill(palette.surfaceElevated)
-                                    }
-
-                                    // Delicate 3-dot palette swatch cue
-                                    HStack(spacing: 3) {
-                                        ForEach([1, 4, 7], id: \.self) { idx in
-                                            Circle()
-                                                .fill(style.profile.meshPalette[idx].swiftUIColor)
-                                                .frame(width: 6, height: 6)
-                                                .overlay(Circle().strokeBorder(Color.white.opacity(0.45), lineWidth: 0.5))
+                                Color.clear
+                                    .frame(width: 108, height: 132)
+                                    .background {
+                                        if let img = stylePreviews[style] {
+                                            Image(uiImage: img)
+                                                .resizable()
+                                                .aspectRatio(contentMode: .fill)
+                                        } else {
+                                            palette.surfaceElevated
                                         }
                                     }
-                                    .padding(7)
-                                }
-                                .frame(width: 108, height: 132)
-                                .clipShape(RoundedRectangle(cornerRadius: metrics.radiusSM, style: .continuous))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: metrics.radiusSM, style: .continuous)
-                                        .strokeBorder(palette.hairline, lineWidth: metrics.hairline)
-                                )
+                                    .clipped()
+                                    .overlay(alignment: .bottomLeading) {
+                                        HStack(spacing: 3) {
+                                            ForEach([1, 4, 7], id: \.self) { idx in
+                                                Circle()
+                                                    .fill(style.profile.meshPalette[idx].swiftUIColor)
+                                                    .frame(width: 6, height: 6)
+                                                    .overlay(Circle().strokeBorder(palette.overlayStroke, lineWidth: 0.5))
+                                            }
+                                        }
+                                        .padding(7)
+                                    }
+                                    .clipShape(RoundedRectangle(cornerRadius: metrics.radiusSM, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: metrics.radiusSM, style: .continuous)
+                                            .strokeBorder(palette.hairline, lineWidth: metrics.hairline)
+                                    )
 
                                 Text(style.profile.shortName)
                                     .font(theme.typography.captionEmphasized)
@@ -324,27 +326,30 @@ public struct HomeView: View {
                             onOpenProject(project, .adjustments)
                         } label: {
                             VStack(alignment: .leading, spacing: 8) {
-                                ZStack(alignment: .topTrailing) {
-                                    if let thumb = recentThumbnails[project.id] {
-                                        Image(uiImage: thumb)
-                                            .resizable()
-                                            .aspectRatio(contentMode: .fill)
-                                    } else {
-                                        Rectangle().fill(palette.surfaceElevated)
+                                Color.clear
+                                    .frame(height: 158)
+                                    .frame(maxWidth: .infinity)
+                                    .background {
+                                        if let thumb = recentThumbnails[project.id] {
+                                            Image(uiImage: thumb)
+                                                .resizable()
+                                                .aspectRatio(contentMode: .fill)
+                                        } else {
+                                            palette.surfaceElevated
+                                        }
                                     }
-
-                                    if let primaryTag = project.recipe.summaryTags.first {
-                                        LuminaTelemetryBadge(primaryTag, overPhoto: true)
-                                            .padding(8)
+                                    .clipped()
+                                    .overlay(alignment: .topTrailing) {
+                                        if let primaryTag = project.recipe.summaryTags.first {
+                                            LuminaTelemetryBadge(primaryTag, overPhoto: true)
+                                                .padding(8)
+                                        }
                                     }
-                                }
-                                .frame(height: 158)
-                                .frame(maxWidth: .infinity)
-                                .clipShape(RoundedRectangle(cornerRadius: metrics.radiusSM, style: .continuous))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: metrics.radiusSM, style: .continuous)
-                                        .strokeBorder(palette.hairline, lineWidth: metrics.hairline)
-                                )
+                                    .clipShape(RoundedRectangle(cornerRadius: metrics.radiusSM, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: metrics.radiusSM, style: .continuous)
+                                            .strokeBorder(palette.hairline, lineWidth: metrics.hairline)
+                                    )
 
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(project.title)

@@ -8,6 +8,7 @@ public struct EditorView: View {
     @Environment(ThemeManager.self) private var theme
     @Environment(PhotoLibraryService.self) private var photoService
     @Environment(ProjectRepository.self) private var repository
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     @State private var project: ProjectDocument
     @State private var recipe: EditRecipe
@@ -194,9 +195,16 @@ public struct EditorView: View {
                 }
 
                 // Prominent Tungsten Export Pill
-                LuminaGlassPillButton("Exportar", systemName: "square.and.arrow.up", prominent: true) {
-                    persistCurrentProject()
-                    showExportSheet = true
+                if dynamicTypeSize.isAccessibilitySize {
+                    LuminaGlassIconOrb(systemName: "square.and.arrow.up", accessibilityLabel: "Exportar", isActive: true) {
+                        persistCurrentProject()
+                        showExportSheet = true
+                    }
+                } else {
+                    LuminaGlassPillButton("Exportar", systemName: "square.and.arrow.up", prominent: true) {
+                        persistCurrentProject()
+                        showExportSheet = true
+                    }
                 }
             }
         }

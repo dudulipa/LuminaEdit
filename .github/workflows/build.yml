@@ -240,22 +240,24 @@ jobs:
             local scenario="${5:-}"
 
             xcrun simctl terminate "$SIM_UDID" "$BUNDLE_ID" 2>/dev/null || true
+            sleep 1.5
             xcrun simctl ui "$SIM_UDID" appearance "$appearance"
+            sleep 0.5
 
             if [ -n "$scenario" ]; then
-              xcrun simctl launch "$SIM_UDID" "$BUNDLE_ID" \
+              xcrun simctl launch --terminate-running-process "$SIM_UDID" "$BUNDLE_ID" \
                 -useMockData \
                 -initialTab "$tab" \
                 -appTheme "$theme" \
                 -mockScenario "$scenario"
             else
-              xcrun simctl launch "$SIM_UDID" "$BUNDLE_ID" \
+              xcrun simctl launch --terminate-running-process "$SIM_UDID" "$BUNDLE_ID" \
                 -useMockData \
                 -initialTab "$tab" \
                 -appTheme "$theme"
             fi
 
-            sleep 4
+            sleep 5
             xcrun simctl io "$SIM_UDID" screenshot "screenshots/${file}.png"
             echo "Captured screenshots/${file}.png"
           }
