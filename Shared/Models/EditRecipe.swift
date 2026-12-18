@@ -20,10 +20,14 @@ public struct NormalizedRect: Codable, Equatable, Hashable, Sendable {
     }
 
     public func clamped(minSize: Double = 0.08) -> NormalizedRect {
-        let clampedW = min(max(width, minSize), 1.0)
-        let clampedH = min(max(height, minSize), 1.0)
-        let clampedX = min(max(x, 0.0), 1.0 - clampedW)
-        let clampedY = min(max(y, 0.0), 1.0 - clampedH)
+        let safeW = width.isFinite ? width : 1.0
+        let safeH = height.isFinite ? height : 1.0
+        let safeX = x.isFinite ? x : 0.0
+        let safeY = y.isFinite ? y : 0.0
+        let clampedW = min(max(safeW, minSize), 1.0)
+        let clampedH = min(max(safeH, minSize), 1.0)
+        let clampedX = min(max(safeX, 0.0), 1.0 - clampedW)
+        let clampedY = min(max(safeY, 0.0), 1.0 - clampedH)
         return NormalizedRect(x: clampedX, y: clampedY, width: clampedW, height: clampedH)
     }
 
@@ -77,6 +81,7 @@ public enum AspectRatioPreset: String, Codable, CaseIterable, Identifiable, Send
 }
 
 /// Complete non-destructive editing recipe. Versioned and backward-compatible across sideload updates.
+/// Unknown legacy keys (such as removed preset/LUT identifiers) are silently ignored during decoding.
 public struct EditRecipe: Codable, Equatable, Hashable, Sendable {
     public static let currentSchemaVersion = 1
 
@@ -103,17 +108,11 @@ public struct EditRecipe: Codable, Equatable, Hashable, Sendable {
     public var grainAmount: Double     // 0.0 ... +1.0
     public var grainSize: Double       // 0.0 ... +1.0
 
-    // MARK: - Photographic Styles 3
+    // MARK: - Photographic Styles
     public var styleID: PhotographicStyleID
     public var styleTone: Double       // -1.0 ... +1.0 (Pad Y)
     public var styleColor: Double      // -1.0 ... +1.0 (Pad X)
     public var stylePalette: Double    // 0.0 ... +1.0 (Intensity)
-
-    // MARK: - Preset / LUT Reference
-    public var appliedPresetID: UUID?
-    public var presetIntensity: Double // 0.0 ... +1.0
-    public var lutTitle: String?
-    public var lutFileName: String?
 
     // MARK: - Geometry
     public var straightenAngle: Double // -45.0 ... +45.0 degrees
@@ -144,10 +143,6 @@ public struct EditRecipe: Codable, Equatable, Hashable, Sendable {
         styleTone: Double = 0.0,
         styleColor: Double = 0.0,
         stylePalette: Double = 0.65,
-        appliedPresetID: UUID? = nil,
-        presetIntensity: Double = 1.0,
-        lutTitle: String? = nil,
-        lutFileName: String? = nil,
         straightenAngle: Double = 0.0,
         quarterTurns: Int = 0,
         flipHorizontal: Bool = false,
@@ -175,10 +170,6 @@ public struct EditRecipe: Codable, Equatable, Hashable, Sendable {
         self.styleTone = styleTone
         self.styleColor = styleColor
         self.stylePalette = stylePalette
-        self.appliedPresetID = appliedPresetID
-        self.presetIntensity = presetIntensity
-        self.lutTitle = lutTitle
-        self.lutFileName = lutFileName
         self.straightenAngle = straightenAngle
         self.quarterTurns = ((quarterTurns % 4) + 4) % 4
         self.flipHorizontal = flipHorizontal
@@ -195,11 +186,12 @@ public struct EditRecipe: Codable, Equatable, Hashable, Sendable {
         case temperature, tint, vibrance, saturation
         case sharpness, vignette, textureMode, grainAmount, grainSize
         case styleID, styleTone, styleColor, stylePalette
-        case appliedPresetID, presetIntensity, lutTitle, lutFileName
         case straightenAngle, quarterTurns, flipHorizontal, flipVertical, aspectRatio, cropRect
     }
 
-    /// Backward-compatible decoder: missing keys from older versions gracefully fall back to defaults.
+    /// Backward-compatible decoder: missing keys fall back to neutral defaults and
+    /// removed legacy keys (such as `appliedPresetID`, `presetIntensity`, `lutTitle`, `lutFileName`, `lutId`, `presetId`)
+    /// are ignored safely without throwing.
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.schemaVersion = try c.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? 1
@@ -226,11 +218,6 @@ public struct EditRecipe: Codable, Equatable, Hashable, Sendable {
         self.styleTone = try c.decodeIfPresent(Double.self, forKey: .styleTone) ?? 0.0
         self.styleColor = try c.decodeIfPresent(Double.self, forKey: .styleColor) ?? 0.0
         self.stylePalette = try c.decodeIfPresent(Double.self, forKey: .stylePalette) ?? 0.65
-
-        self.appliedPresetID = try c.decodeIfPresent(UUID.self, forKey: .appliedPresetID)
-        self.presetIntensity = try c.decodeIfPresent(Double.self, forKey: .presetIntensity) ?? 1.0
-        self.lutTitle = try c.decodeIfPresent(String.self, forKey: .lutTitle)
-        self.lutFileName = try c.decodeIfPresent(String.self, forKey: .lutFileName)
 
         self.straightenAngle = try c.decodeIfPresent(Double.self, forKey: .straightenAngle) ?? 0.0
         let rawTurns = try c.decodeIfPresent(Int.self, forKey: .quarterTurns) ?? 0
@@ -260,7 +247,6 @@ public struct EditRecipe: Codable, Equatable, Hashable, Sendable {
             || styleID != .standard
             || abs(styleTone) > eps
             || abs(styleColor) > eps
-            || lutFileName != nil
     }
 
     public var hasGeometryEdits: Bool {
@@ -275,81 +261,50 @@ public struct EditRecipe: Codable, Equatable, Hashable, Sendable {
         !hasPhotographicEdits && !hasGeometryEdits
     }
 
-    /// Compact studio telemetry badges for cards and headers.
+    /// Compact studio telemetry badges for cards and archive subtitles.
     public var summaryTags: [String] {
         var tags: [String] = []
         if styleID != .standard {
             tags.append(styleID.profile.shortName)
-        }
-        if let lutTitle, !lutTitle.isEmpty {
-            tags.append("LUT")
         }
         if abs(exposure) >= 0.05 {
             let sign = exposure >= 0 ? "+" : ""
             tags.append(String(format: "%@%.1f EV", sign, exposure))
         }
         if grainAmount >= 0.05 || textureMode != .none {
-            tags.append("Grain")
+            tags.append("Grão")
         }
         if hasGeometryEdits {
-            tags.append(aspectRatio == .original ? "Crop" : aspectRatio.displayName)
+            tags.append(aspectRatio == .original ? "Corte" : aspectRatio.displayName)
         }
         return tags
     }
 
-    /// Blends current recipe toward a target recipe by `intensity` (0...1), preserving geometry.
-    public func blended(with target: EditRecipe, intensity: Double) -> EditRecipe {
-        let t = min(max(intensity, 0.0), 1.0)
-        func lerp(_ a: Double, _ b: Double) -> Double { a + (b - a) * t }
-
-        var result = self
-        result.exposure = lerp(exposure, target.exposure)
-        result.contrast = lerp(contrast, target.contrast)
-        result.highlights = lerp(highlights, target.highlights)
-        result.shadows = lerp(shadows, target.shadows)
-        result.whites = lerp(whites, target.whites)
-        result.blacks = lerp(blacks, target.blacks)
-        result.temperature = lerp(temperature, target.temperature)
-        result.tint = lerp(tint, target.tint)
-        result.vibrance = lerp(vibrance, target.vibrance)
-        result.saturation = lerp(saturation, target.saturation)
-        result.sharpness = lerp(sharpness, target.sharpness)
-        result.vignette = lerp(vignette, target.vignette)
-        result.grainAmount = lerp(grainAmount, target.grainAmount)
-        result.grainSize = t > 0.01 ? target.grainSize : grainSize
-        result.textureMode = t > 0.01 ? target.textureMode : textureMode
-        result.styleID = t > 0.01 ? target.styleID : styleID
-        result.styleTone = lerp(styleTone, target.styleTone)
-        result.styleColor = lerp(styleColor, target.styleColor)
-        result.stylePalette = lerp(stylePalette, target.stylePalette)
-        result.appliedPresetID = target.appliedPresetID
-        result.presetIntensity = t
-        result.lutTitle = target.lutTitle
-        result.lutFileName = target.lutFileName
-        return result.clamped()
-    }
-
     public func clamped() -> EditRecipe {
+        func safeClamp(_ v: Double, min lo: Double, max hi: Double, fallback: Double = 0.0) -> Double {
+            guard v.isFinite else { return fallback }
+            return Swift.min(Swift.max(v, lo), hi)
+        }
+
         var r = self
-        r.exposure = min(max(r.exposure, -3.0), 3.0)
-        r.contrast = min(max(r.contrast, -1.0), 1.0)
-        r.highlights = min(max(r.highlights, -1.0), 1.0)
-        r.shadows = min(max(r.shadows, -1.0), 1.0)
-        r.whites = min(max(r.whites, -1.0), 1.0)
-        r.blacks = min(max(r.blacks, -1.0), 1.0)
-        r.temperature = min(max(r.temperature, -1.0), 1.0)
-        r.tint = min(max(r.tint, -1.0), 1.0)
-        r.vibrance = min(max(r.vibrance, -1.0), 1.0)
-        r.saturation = min(max(r.saturation, -1.0), 1.0)
-        r.sharpness = min(max(r.sharpness, 0.0), 1.0)
-        r.vignette = min(max(r.vignette, -1.0), 1.0)
-        r.grainAmount = min(max(r.grainAmount, 0.0), 1.0)
-        r.grainSize = min(max(r.grainSize, 0.0), 1.0)
-        r.styleTone = min(max(r.styleTone, -1.0), 1.0)
-        r.styleColor = min(max(r.styleColor, -1.0), 1.0)
-        r.stylePalette = min(max(r.stylePalette, 0.0), 1.0)
-        r.presetIntensity = min(max(r.presetIntensity, 0.0), 1.0)
-        r.straightenAngle = min(max(r.straightenAngle, -45.0), 45.0)
+        r.exposure = safeClamp(r.exposure, min: -3.0, max: 3.0)
+        r.contrast = safeClamp(r.contrast, min: -1.0, max: 1.0)
+        r.highlights = safeClamp(r.highlights, min: -1.0, max: 1.0)
+        r.shadows = safeClamp(r.shadows, min: -1.0, max: 1.0)
+        r.whites = safeClamp(r.whites, min: -1.0, max: 1.0)
+        r.blacks = safeClamp(r.blacks, min: -1.0, max: 1.0)
+        r.temperature = safeClamp(r.temperature, min: -1.0, max: 1.0)
+        r.tint = safeClamp(r.tint, min: -1.0, max: 1.0)
+        r.vibrance = safeClamp(r.vibrance, min: -1.0, max: 1.0)
+        r.saturation = safeClamp(r.saturation, min: -1.0, max: 1.0)
+        r.sharpness = safeClamp(r.sharpness, min: 0.0, max: 1.0)
+        r.vignette = safeClamp(r.vignette, min: -1.0, max: 1.0)
+        r.grainAmount = safeClamp(r.grainAmount, min: 0.0, max: 1.0)
+        r.grainSize = safeClamp(r.grainSize, min: 0.0, max: 1.0, fallback: 0.35)
+        r.styleTone = safeClamp(r.styleTone, min: -1.0, max: 1.0)
+        r.styleColor = safeClamp(r.styleColor, min: -1.0, max: 1.0)
+        r.stylePalette = safeClamp(r.stylePalette, min: 0.0, max: 1.0, fallback: 0.65)
+        r.straightenAngle = safeClamp(r.straightenAngle, min: -45.0, max: 45.0)
         r.quarterTurns = ((r.quarterTurns % 4) + 4) % 4
         r.cropRect = r.cropRect.clamped()
         return r

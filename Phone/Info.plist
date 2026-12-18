@@ -45,47 +45,8 @@
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>LuminaEdit acessa sua fototeca para abrir e editar suas fotos de forma nao destrutiva.</string>
+	<string>O LuminaEdit acessa sua fototeca para abrir e editar suas fotos de forma não destrutiva.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
-	<string>LuminaEdit precisa de permissao para exportar suas fotos editadas em resolucao maxima para a fototeca.</string>
-	<key>UTImportedTypeDeclarations</key>
-	<array>
-		<dict>
-			<key>UTTypeConformsTo</key>
-			<array>
-				<string>public.plain-text</string>
-				<string>public.data</string>
-			</array>
-			<key>UTTypeDescription</key>
-			<string>3D Color LUT (.cube)</string>
-			<key>UTTypeIdentifier</key>
-			<string>com.lumina7v3q9k5r2n.cube-lut</string>
-			<key>UTTypeTagSpecification</key>
-			<dict>
-				<key>public.filename-extension</key>
-				<array>
-					<string>cube</string>
-				</array>
-			</dict>
-		</dict>
-		<dict>
-			<key>UTTypeConformsTo</key>
-			<array>
-				<string>public.xml</string>
-				<string>public.data</string>
-			</array>
-			<key>UTTypeDescription</key>
-			<string>Adobe XMP Preset (.xmp)</string>
-			<key>UTTypeIdentifier</key>
-			<string>com.lumina7v3q9k5r2n.xmp-preset</string>
-			<key>UTTypeTagSpecification</key>
-			<dict>
-				<key>public.filename-extension</key>
-				<array>
-					<string>xmp</string>
-				</array>
-			</dict>
-		</dict>
-	</array>
+	<string>O LuminaEdit precisa de permissão para salvar suas fotos editadas em resolução máxima na sua fototeca.</string>
 </dict>
 </plist>

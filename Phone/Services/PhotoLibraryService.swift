@@ -5,6 +5,37 @@ import UIKit
 import Observation
 import LuminaEditShared
 
+public enum PhotoLibraryExportError: LocalizedError, Equatable, Sendable {
+    case permissionDenied
+    case fileUnavailable
+    case saveFailed(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .permissionDenied:
+            return "O LuminaEdit não tem permissão para salvar na Fototeca. Você pode liberar o acesso nos Ajustes do iPhone."
+        case .fileUnavailable:
+            return "O arquivo temporário da foto não foi encontrado para salvamento."
+        case .saveFailed(let message):
+            return "Não foi possível salvar na Fototeca: \(message)"
+        }
+    }
+}
+
+/// Thread-safe one-shot gate preventing PhotoKit callback continuations from ever resuming twice.
+private final class OneShotGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var consumed = false
+
+    func claim() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        if consumed { return false }
+        consumed = true
+        return true
+    }
+}
+
 public struct DevicePhotoItem: Identifiable, Hashable, Sendable {
     public let id: String
     public let title: String
@@ -130,7 +161,7 @@ public final class PhotoLibraryService {
             guard let asset = assetLookup[localID] ?? PHAsset.fetchAssets(withLocalIdentifiers: [localID], options: nil).firstObject else {
                 return nil
             }
-            return await requestUIImage(for: asset, targetSize: targetSize, contentMode: .aspectFill, deliveryMode: .opportunistic)
+            return await requestUIImage(for: asset, targetSize: targetSize, contentMode: .aspectFill)
 
         case .importedFile(let fileName):
             guard let ci = ProjectRepository.loadImportedCIImage(fileName: fileName) else { return nil }
@@ -151,6 +182,7 @@ public final class PhotoLibraryService {
                 return nil
             }
             return await withCheckedContinuation { continuation in
+                let gate = OneShotGate()
                 let options = PHImageRequestOptions()
                 options.deliveryMode = .highQualityFormat
                 options.isNetworkAccessAllowed = true
@@ -158,6 +190,7 @@ public final class PhotoLibraryService {
                 options.version = .current
 
                 imageManager.requestImageDataAndOrientation(for: asset, options: options) { data, _, orientation, _ in
+                    guard gate.claim() else { return }
                     guard let data, let ci = CIImage(data: data) else {
                         continuation.resume(returning: nil)
                         return
@@ -169,48 +202,48 @@ public final class PhotoLibraryService {
         }
     }
 
-    public func saveExportedImageData(_ data: Data, format: ExportFormat) async throws {
+    /// Saves a pre-rendered temporary image file directly to the Photos library without allocating RAM buffers.
+    public func saveExportedImageFile(at fileURL: URL) async throws {
         if useMockData {
             return
         }
 
-        let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
-        guard status == .authorized || status == .limited else {
-            throw NSError(domain: "LuminaEdit.PhotoLibrary", code: 1, userInfo: [
-                NSLocalizedDescriptionKey: "Permissão negada para salvar fotos na Fototeca."
-            ])
+        guard FileManager.default.fileExists(atPath: fileURL.path) else {
+            throw PhotoLibraryExportError.fileUnavailable
         }
 
-        let tempURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("LuminaEdit_\(UUID().uuidString)")
-            .appendingPathExtension(format.fileExtension)
-        try data.write(to: tempURL, options: .atomic)
-        defer { try? FileManager.default.removeItem(at: tempURL) }
+        let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+        guard status == .authorized || status == .limited else {
+            throw PhotoLibraryExportError.permissionDenied
+        }
 
-        try await PHPhotoLibrary.shared().performChanges {
-            let request = PHAssetCreationRequest.forAsset()
-            request.addResource(with: .photo, fileURL: tempURL, options: nil)
+        do {
+            try await PHPhotoLibrary.shared().performChanges {
+                PHAssetChangeRequest.creationRequestForAssetFromImage(atFileURL: fileURL)
+            }
+        } catch {
+            throw PhotoLibraryExportError.saveFailed(error.localizedDescription)
         }
     }
 
     private func requestUIImage(
         for asset: PHAsset,
         targetSize: CGSize,
-        contentMode: PHImageContentMode,
-        deliveryMode: PHImageRequestOptionsDeliveryMode
+        contentMode: PHImageContentMode
     ) async -> UIImage? {
         await withCheckedContinuation { continuation in
+            let gate = OneShotGate()
             let options = PHImageRequestOptions()
             options.deliveryMode = .highQualityFormat
             options.resizeMode = .fast
             options.isNetworkAccessAllowed = true
 
-            var didResume = false
             imageManager.requestImage(for: asset, targetSize: targetSize, contentMode: contentMode, options: options) { image, info in
-                guard !didResume else { return }
                 let isDegraded = (info?[PHImageResultIsDegradedKey] as? Bool) ?? false
-                if !isDegraded || image != nil {
-                    didResume = true
+                let isCancelled = (info?[PHImageCancelledKey] as? Bool) ?? false
+                let hasError = (info?[PHImageErrorKey] != nil)
+                if !isDegraded || isCancelled || hasError {
+                    guard gate.claim() else { return }
                     continuation.resume(returning: image)
                 }
             }

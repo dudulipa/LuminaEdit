@@ -110,7 +110,6 @@ public struct ProjectDocument: Identifiable, Codable, Equatable, Hashable, Senda
 public enum ExportFormat: String, Codable, CaseIterable, Identifiable, Sendable {
     case heic
     case jpeg
-    case png
 
     public var id: String { rawValue }
 
@@ -118,35 +117,90 @@ public enum ExportFormat: String, Codable, CaseIterable, Identifiable, Sendable 
         switch self {
         case .heic: return "HEIC"
         case .jpeg: return "JPEG"
-        case .png: return "PNG"
         }
     }
 
     public var fileExtension: String {
-        rawValue
-    }
-
-    public var supportsQualitySlider: Bool {
-        self != .png
-    }
-
-    public var subtitle: String {
         switch self {
-        case .heic: return "10-bit Display P3 · Compacto"
-        case .jpeg: return "Máxima compatibilidade"
-        case .png: return "Sem perdas · Máxima fidelidade"
+        case .heic: return "heic"
+        case .jpeg: return "jpg"
         }
     }
 }
 
 public struct ExportConfiguration: Equatable, Sendable {
     public var format: ExportFormat
-    public var quality: Double // 0.5 ... 1.0
-    public var includeMetadata: Bool
+    public var quality: Double // Fixed high quality 0.94 by default
 
-    public init(format: ExportFormat = .heic, quality: Double = 0.92, includeMetadata: Bool = true) {
+    public init(format: ExportFormat = .heic, quality: Double = 0.94) {
         self.format = format
-        self.quality = quality
-        self.includeMetadata = includeMetadata
+        self.quality = min(max(quality, 0.5), 1.0)
+    }
+}
+
+/// Pure Foundation validator guaranteeing finite, non-empty output extents and safe GPU downscale factors.
+public struct FiniteExtentRect: Equatable, Sendable {
+    public let x: Double
+    public let y: Double
+    public let width: Double
+    public let height: Double
+
+    public init(x: Double, y: Double, width: Double, height: Double) {
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+    }
+
+    public var isValidFinite: Bool {
+        x.isFinite && y.isFinite && width.isFinite && height.isFinite && width > 0.5 && height > 0.5
+    }
+}
+
+public enum ExportExtentValidator {
+    /// Resolves a guaranteed finite, non-empty integral extent, falling back when a Core Image filter
+    /// returns an infinite or empty rect (e.g. `CIRandomGenerator`, `CIGaussianBlur`, `.clampedToExtent()`).
+    public static func resolveFiniteExtent(
+        candidate: FiniteExtentRect,
+        fallback: FiniteExtentRect
+    ) -> FiniteExtentRect? {
+        let chosen: FiniteExtentRect
+        if candidate.isValidFinite {
+            chosen = candidate
+        } else if fallback.isValidFinite {
+            chosen = fallback
+        } else {
+            return nil
+        }
+        return FiniteExtentRect(
+            x: chosen.x.rounded(.down),
+            y: chosen.y.rounded(.down),
+            width: max(1.0, chosen.width.rounded(.up)),
+            height: max(1.0, chosen.height.rounded(.up))
+        )
+    }
+
+    /// Computes a proportional downscale factor in `(0, 1]` when an image exceeds either
+    /// the megapixel cap (default 48MP) or the device GPU maximum texture dimension.
+    public static func safeScaleFactor(
+        width: Double,
+        height: Double,
+        maxEdge: Double,
+        maxPixels: Double = 48_000_000.0
+    ) -> Double {
+        guard width.isFinite, height.isFinite, width > 0, height > 0 else { return 1.0 }
+        var scale = 1.0
+        if maxEdge.isFinite, maxEdge > 0 {
+            let edgeScale = min(maxEdge / width, maxEdge / height)
+            scale = min(scale, edgeScale)
+        }
+        if maxPixels.isFinite, maxPixels > 0 {
+            let pixels = width * height
+            if pixels > maxPixels {
+                let areaScale = sqrt(maxPixels / pixels)
+                scale = min(scale, areaScale)
+            }
+        }
+        return min(max(scale, 0.01), 1.0)
     }
 }

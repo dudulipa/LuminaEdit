@@ -2,7 +2,8 @@ import SwiftUI
 import PhotosUI
 import LuminaEditShared
 
-/// Curated editorial studio Home screen — quiet darkroom hierarchy, zero visual clutter.
+/// Refined studio Home screen — cohesive SF Pro typography, true Liquid Glass controls,
+/// generous bottom clearance above the floating navigation bar.
 public struct HomeView: View {
     @Environment(ThemeManager.self) private var theme
     @Environment(PhotoLibraryService.self) private var photoService
@@ -40,15 +41,15 @@ public struct HomeView: View {
             }
             .padding(.horizontal, metrics.spacingMD)
             .padding(.top, metrics.spacingSM)
-            .padding(.bottom, metrics.dockHeight + metrics.spacingXL + 24)
+            .padding(.bottom, metrics.dockHeight + 62)
         }
         .background(palette.canvas.ignoresSafeArea())
         .onChange(of: pickerItem) { _, newItem in
             guard let newItem else { return }
             Task {
                 if let data = try? await newItem.loadTransferable(type: Data.self),
-                   let doc = repository.importPickedImageData(data, suggestedTitle: "Foto Importada") {
-                    onOpenProject(doc, .adjustments)
+                   let doc = repository.importPickedImageData(data, suggestedTitle: "Foto da Fototeca") {
+                    onOpenProject(doc, .styles)
                 }
                 pickerItem = nil
             }
@@ -58,16 +59,17 @@ public struct HomeView: View {
         }
     }
 
-    // MARK: - Studio Header
+    // MARK: - Studio Header (100% SF Pro)
 
     private var studioTopBar: some View {
         let palette = theme.palette
         let metrics = theme.metrics
 
         return HStack(alignment: .center, spacing: metrics.spacingSM) {
-            HStack(spacing: 7) {
+            HStack(spacing: 6) {
                 Text("Lumina")
                     .font(theme.typography.wordmark)
+                    .tracking(-0.5)
                     .foregroundStyle(palette.textPrimary)
 
                 Circle()
@@ -86,14 +88,15 @@ public struct HomeView: View {
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: theme.mode.iconName)
-                        .font(theme.typography.captionEmphasized)
+                        .font(.system(size: 12, weight: .semibold))
                     Text(theme.mode.displayName)
                         .font(theme.typography.captionEmphasized)
                         .lineLimit(1)
                 }
-                .foregroundStyle(palette.textSecondary)
+                .foregroundStyle(palette.textPrimary)
                 .padding(.horizontal, metrics.spacingSM)
                 .frame(minHeight: 36)
+                .contentShape(Capsule())
                 .luminaGlassCapsule(interactive: true)
             }
             .buttonStyle(.plain)
@@ -118,22 +121,22 @@ public struct HomeView: View {
                         .fill(palette.surfaceElevated)
                 }
             }
-            .frame(height: 310)
+            .frame(height: 320)
             .frame(maxWidth: .infinity)
             .clipped()
 
-            // Quiet photographic legibility scrim (no artificial neon)
+            // Smooth bottom scrim ensuring effortless readability over any highlight
             LinearGradient(
-                colors: [
-                    Color.clear,
-                    palette.photoScrimTop.opacity(0.45),
-                    palette.photoScrimBottom.opacity(0.92)
+                stops: [
+                    .init(color: .clear, location: 0.0),
+                    .init(color: palette.photoScrimTop.opacity(0.32), location: 0.48),
+                    .init(color: palette.photoScrimBottom.opacity(0.92), location: 1.0)
                 ],
                 startPoint: .top,
                 endPoint: .bottom
             )
 
-            // Top viewfinder telemetry row
+            // Top viewfinder metadata row
             VStack {
                 HStack {
                     if let hero = heroProject {
@@ -150,7 +153,7 @@ public struct HomeView: View {
             }
             .padding(metrics.spacingMD)
 
-            // Bottom editorial caption + ergonomic actions
+            // Bottom title + high-contrast Liquid Glass actions
             VStack(alignment: .leading, spacing: metrics.spacingSM) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(heroProject != nil ? "ÚLTIMA SESSÃO" : "LABORATÓRIO NÃO DESTRUTIVO")
@@ -160,6 +163,7 @@ public struct HomeView: View {
 
                     Text(heroProject?.title ?? "Revele sua próxima foto")
                         .font(theme.typography.heroTitle)
+                        .tracking(-0.3)
                         .foregroundStyle(palette.textOnPhoto)
                         .lineLimit(2)
                 }
@@ -190,7 +194,7 @@ public struct HomeView: View {
 
         if let hero = heroProject {
             LuminaGlassPillButton("Continuar", systemName: "slider.horizontal.3", prominent: true) {
-                onOpenProject(hero, .adjustments)
+                onOpenProject(hero, .styles)
             }
         } else {
             LuminaGlassPillButton("Abrir Galeria", systemName: "photo.on.rectangle", prominent: true) {
@@ -199,9 +203,9 @@ public struct HomeView: View {
         }
 
         PhotosPicker(selection: $pickerItem, matching: .images, photoLibrary: .shared()) {
-            HStack(spacing: metrics.spacingXS) {
+            HStack(spacing: 6) {
                 Image(systemName: "plus.viewfinder")
-                    .font(typography.label)
+                    .font(.system(size: 13.5, weight: .semibold))
                 Text("Importar Foto")
                     .font(typography.label)
                     .lineLimit(1)
@@ -209,21 +213,20 @@ public struct HomeView: View {
             .foregroundStyle(palette.textOnPhoto)
             .padding(.horizontal, metrics.spacingMD)
             .frame(minHeight: metrics.touchTarget)
+            .contentShape(Capsule())
             .luminaGlassCapsule(interactive: true)
         }
         .buttonStyle(.plain)
     }
 
-    // MARK: - Photographic Styles 3 Filmstrip
+    // MARK: - Photographic Styles Strip
 
     private var photographicStylesStrip: some View {
         let palette = theme.palette
         let metrics = theme.metrics
 
         return VStack(alignment: .leading, spacing: metrics.spacingSM) {
-            LuminaSectionHeader("Estilos Fotográficos", subtitle: "16 perfis ópticos · Pad 2D Tom × Cor") {
-                LuminaTelemetryBadge("3.0")
-            }
+            LuminaSectionHeader("Estilos Fotográficos", subtitle: "16 estilos · Pad 2D Tom × Cor")
 
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: metrics.spacingSM) {
@@ -293,6 +296,7 @@ public struct HomeView: View {
             LuminaSectionHeader("Edições Recentes", subtitle: "Receitas não destrutivas salvas no aparelho") {
                 Text("\(repository.projects.count)")
                     .font(theme.typography.telemetry)
+                    .monospacedDigit()
                     .foregroundStyle(palette.textTertiary)
             }
 
@@ -318,12 +322,12 @@ public struct HomeView: View {
                         GridItem(.flexible(), spacing: metrics.spacingSM),
                         GridItem(.flexible(), spacing: metrics.spacingSM)
                     ],
-                    spacing: metrics.spacingSM
+                    spacing: metrics.spacingMD
                 ) {
                     ForEach(recents) { project in
                         Button {
                             Haptics.lightTap()
-                            onOpenProject(project, .adjustments)
+                            onOpenProject(project, .styles)
                         } label: {
                             VStack(alignment: .leading, spacing: 8) {
                                 Color.clear
@@ -359,6 +363,7 @@ public struct HomeView: View {
 
                                     Text(project.resolutionLabel)
                                         .font(theme.typography.telemetrySmall)
+                                        .monospacedDigit()
                                         .foregroundStyle(palette.textTertiary)
                                         .lineLimit(1)
                                 }
@@ -393,7 +398,6 @@ public struct HomeView: View {
     }
 
     private func loadVisualPreviews() async {
-        // 1. Hero image
         let heroSource = heroProject?.source ?? .mockAsset(id: "alpine_dusk")
         let heroRecipe = heroProject?.recipe ?? EditRecipe.neutral
         let heroCI = await photoService.loadFullResolutionCIImage(for: heroSource)
@@ -405,7 +409,6 @@ public struct HomeView: View {
             maxDimension: 900
         )
 
-        // 2. Photographic Style strip previews (fast proxy)
         let styleSeedCI = MockDataSource.shared.ciImage(for: "studio_amber")
         var renderedStyles: [PhotographicStyleID: UIImage] = [:]
         for style in featuredStyles {
@@ -426,7 +429,6 @@ public struct HomeView: View {
         }
         stylePreviews = renderedStyles
 
-        // 3. Recent project thumbnails
         var thumbs: [UUID: UIImage] = [:]
         for project in repository.projects.prefix(4) {
             if let ci = await photoService.loadFullResolutionCIImage(for: project.source),

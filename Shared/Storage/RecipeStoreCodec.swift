@@ -26,7 +26,7 @@ public struct StoreEnvelope<Payload: Codable & Sendable>: Codable, Sendable {
     }
 }
 
-/// Centralized versioned & backward-compatible JSON codec for recipes, presets, and projects.
+/// Centralized versioned & backward-compatible JSON codec for recipes and projects.
 public struct RecipeStoreCodec: Sendable {
     public init() {}
 

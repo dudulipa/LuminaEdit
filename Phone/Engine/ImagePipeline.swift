@@ -21,8 +21,27 @@ private struct LuminaPostUniforms {
     var padding: Float = 0
 }
 
+/// Immutable Core Image box for safely crossing Swift 6 concurrency boundaries into background export tasks.
+private struct SendableCIImageBox: @unchecked Sendable {
+    let image: CIImage
+}
+
+public enum ImageExportError: LocalizedError, Sendable {
+    case invalidSourceExtent
+    case failedToWriteRepresentation(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .invalidSourceExtent:
+            return "A imagem selecionada possui dimensões inválidas para exportação."
+        case .failedToWriteRepresentation(let reason):
+            return "Não foi possível salvar a imagem exportada: \(reason)"
+        }
+    }
+}
+
 /// Shared GPU-backed Core Image + Metal rendering engine.
-/// Reuses a single `MTLDevice`, `MTLCommandQueue`, `CIContext`, and LUT cache across all frames.
+/// Reuses a single `MTLDevice`, `MTLCommandQueue`, and `CIContext` across all frames and background exports.
 public final class ImagePipeline: @unchecked Sendable {
     public static let shared = ImagePipeline()
 
@@ -32,8 +51,6 @@ public final class ImagePipeline: @unchecked Sendable {
     public let displayColorSpace: CGColorSpace
 
     private let computePipelineState: MTLComputePipelineState?
-    private let lutCacheLock = NSLock()
-    private var lutCache: [String: CubeLUTData] = [:]
     private let previewCache = NSCache<NSString, UIImage>()
 
     private init() {
@@ -69,26 +86,12 @@ public final class ImagePipeline: @unchecked Sendable {
             self.computePipelineState = nil
         }
 
-        previewCache.countLimit = 48
-    }
-
-    // MARK: - LUT Cache Management
-
-    public func registerLUT(_ lut: CubeLUTData, forKey fileName: String) {
-        lutCacheLock.lock()
-        lutCache[fileName] = lut
-        lutCacheLock.unlock()
-    }
-
-    public func cachedLUT(forKey fileName: String) -> CubeLUTData? {
-        lutCacheLock.lock()
-        defer { lutCacheLock.unlock() }
-        return lutCache[fileName]
+        previewCache.countLimit = 96
     }
 
     // MARK: - Core Non-Destructive Pipeline
 
-    /// Produces a processed `CIImage` in origin `(0, 0)` ready for live display or full-res export.
+    /// Produces a processed `CIImage` guaranteed to have a finite, non-empty extent translated to `(0, 0)`.
     public func renderCIImage(
         source: CIImage,
         recipe: EditRecipe,
@@ -96,56 +99,58 @@ public final class ImagePipeline: @unchecked Sendable {
         includeMetalPost: Bool = true,
         seed: Float = 1.0
     ) -> CIImage {
-        var image = normalizeOrigin(source)
+        let safeSource = normalizeOrigin(source)
+        let sourceFallbackExtent = finiteExtent(of: safeSource, fallback: CGRect(x: 0, y: 0, width: 1, height: 1))
+        var image = safeSource.cropped(to: sourceFallbackExtent)
 
         // 1. Geometry (rotation, flips, straighten, normalized crop)
         if applyGeometry {
             image = applyGeometryStage(to: image, recipe: recipe)
         }
 
+        // Lock finite valid output extent after geometry so no downstream filter can produce infinite bounds.
+        let validOutputExtent = finiteExtent(of: image, fallback: sourceFallbackExtent)
+        image = normalizeOrigin(image.cropped(to: validOutputExtent))
+        let canonicalBounds = CGRect(origin: .zero, size: validOutputExtent.size)
+
         // 2. Light (Exposure, Highlights/Shadows, Contrast, Whites/Blacks)
-        image = applyLightStage(to: image, recipe: recipe)
+        image = applyLightStage(to: image, recipe: recipe, bounds: canonicalBounds)
 
         // 3. Color (Temperature/Tint, Vibrance, Saturation)
-        image = applyColorStage(to: image, recipe: recipe)
+        image = applyColorStage(to: image, recipe: recipe, bounds: canonicalBounds)
 
-        // 4. Photographic Styles 3 Base Colorimetric Profile
-        image = applyPhotographicStyleCoreStage(to: image, recipe: recipe)
+        // 4. Photographic Styles Base Colorimetric Profile
+        image = applyPhotographicStyleCoreStage(to: image, recipe: recipe, bounds: canonicalBounds)
 
-        // 5. Optional 3D LUT (.cube) blended by presetIntensity
-        if let lutName = recipe.lutFileName,
-           let lutData = cachedLUT(forKey: lutName),
-           recipe.presetIntensity > 0.001 {
-            image = applyCubeLUT(lutData, intensity: recipe.presetIntensity, to: image)
-        }
-
-        // 6. Luminance Sharpening
+        // 5. Luminance Sharpening (clamped & cropped to prevent edge bleed or infinite extent)
         if recipe.sharpness > 0.004 {
             let sharpen = CIFilter.sharpenLuminance()
-            sharpen.inputImage = image
+            sharpen.inputImage = image.clampedToExtent()
             sharpen.sharpness = Float(recipe.sharpness * 1.15)
             sharpen.radius = 1.6
             if let out = sharpen.outputImage {
-                image = out.cropped(to: image.extent)
+                image = out.cropped(to: canonicalBounds)
             }
         }
 
-        // 7. Custom Metal Shader Pass (2D Tone/Color curve, Smart Grain, Texture Mode, Optical Vignette)
+        // 6. Custom Metal Shader Pass (2D Tone/Color curve, Smart Grain, Texture Mode, Optical Vignette)
         if includeMetalPost && needsMetalPostPass(recipe: recipe) {
-            if let metalOutput = runMetalPostProcess(image: image, recipe: recipe, seed: seed) {
+            if let metalOutput = runMetalPostProcess(image: image, bounds: canonicalBounds, recipe: recipe, seed: seed) {
                 image = metalOutput
             } else {
-                image = applyFallbackVignette(to: image, recipe: recipe)
+                image = applyFallbackPostStage(to: image, bounds: canonicalBounds, recipe: recipe)
             }
         }
 
-        return normalizeOrigin(image)
+        // 7. Final finite extent enforcement & origin normalization
+        return finalizeFiniteImage(image, fallbackBounds: canonicalBounds)
     }
 
     /// Downscales an image for fast 60/120fps interactive viewport rendering.
     public func makePreviewProxy(from source: CIImage, maxLongEdge: CGFloat = 1440) -> CIImage {
         let normalized = normalizeOrigin(source)
         let extent = normalized.extent
+        guard !extent.isInfinite, !extent.isEmpty else { return normalized }
         let longEdge = max(extent.width, extent.height)
         guard longEdge > maxLongEdge, longEdge > 0 else { return normalized }
         let scale = maxLongEdge / longEdge
@@ -153,10 +158,15 @@ public final class ImagePipeline: @unchecked Sendable {
         filter.inputImage = normalized
         filter.scale = Float(scale)
         filter.aspectRatio = 1.0
-        return normalizeOrigin(filter.outputImage ?? normalized.transformed(by: CGAffineTransform(scaleX: scale, y: scale)))
+        let scaled = filter.outputImage ?? normalized.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        let expectedSize = CGSize(
+            width: max(1, (extent.width * scale).rounded()),
+            height: max(1, (extent.height * scale).rounded())
+        )
+        return finalizeFiniteImage(scaled, fallbackBounds: CGRect(origin: .zero, size: expectedSize))
     }
 
-    /// Renders a thumbnail or preview `UIImage` for Studio cards, Styles strip, and Presets.
+    /// Renders a thumbnail or preview `UIImage` for Studio cards, Home hero, and Styles carousel.
     public func renderUIImage(
         source: CIImage,
         recipe: EditRecipe,
@@ -167,56 +177,264 @@ public final class ImagePipeline: @unchecked Sendable {
             return hit
         }
 
-        let proxy = makePreviewProxy(from: source, maxLongEdge: maxDimension)
-        let processed = renderCIImage(source: proxy, recipe: recipe, applyGeometry: true, includeMetalPost: true, seed: 3.0)
-        guard let cgImage = ciContext.createCGImage(processed, from: processed.extent, format: .RGBA8, colorSpace: displayColorSpace) else {
-            return nil
+        return autoreleasepool {
+            let proxy = makePreviewProxy(from: source, maxLongEdge: maxDimension)
+            let processed = renderCIImage(source: proxy, recipe: recipe, applyGeometry: true, includeMetalPost: true, seed: 3.0)
+            let safeBounds = processed.extent
+            guard !safeBounds.isInfinite, !safeBounds.isEmpty else { return nil }
+            guard let cgImage = ciContext.createCGImage(processed, from: safeBounds, format: .RGBA8, colorSpace: displayColorSpace) else {
+                return nil
+            }
+            let uiImage = UIImage(cgImage: cgImage)
+            if let cacheKey {
+                previewCache.setObject(uiImage, forKey: cacheKey as NSString)
+            }
+            return uiImage
         }
-        let uiImage = UIImage(cgImage: cgImage)
-        if let cacheKey {
-            previewCache.setObject(uiImage, forKey: cacheKey as NSString)
-        }
-        return uiImage
     }
 
-    /// Full-resolution non-destructive export to HEIC, JPEG, or PNG data.
-    public func exportData(
+    /// Asynchronously renders low-resolution live previews (~120px) of the open photo across all Photographic Styles.
+    public func renderStyleThumbnailsAsync(
+        source: CIImage,
+        baseRecipe: EditRecipe,
+        styles: [PhotographicStyleID] = PhotographicStyleID.carouselOrder,
+        thumbnailDimension: CGFloat = 128,
+        sourceKey: String
+    ) async -> [PhotographicStyleID: UIImage] {
+        let box = SendableCIImageBox(image: source)
+        return await Task.detached(priority: .userInitiated) { [weak self] in
+            guard let self else { return [:] }
+            return autoreleasepool {
+                let tinyProxy = self.makePreviewProxy(from: box.image, maxLongEdge: thumbnailDimension)
+                var results: [PhotographicStyleID: UIImage] = [:]
+                results.reserveCapacity(styles.count)
+
+                for style in styles {
+                    let cacheKey = "style_carousel_\(sourceKey)_\(style.rawValue)_\(Int(thumbnailDimension))"
+                    if let cached = self.previewCache.object(forKey: cacheKey as NSString) {
+                        results[style] = cached
+                        continue
+                    }
+
+                    let profile = style.profile
+                    var styleRecipe = baseRecipe
+                    styleRecipe.styleID = style
+                    styleRecipe.styleTone = profile.defaultTone
+                    styleRecipe.styleColor = profile.defaultColor
+                    styleRecipe.stylePalette = profile.defaultPalette
+
+                    let processed = self.renderCIImage(
+                        source: tinyProxy,
+                        recipe: styleRecipe,
+                        applyGeometry: true,
+                        includeMetalPost: true,
+                        seed: 2.0
+                    )
+                    let rect = processed.extent
+                    guard !rect.isInfinite, !rect.isEmpty else { continue }
+                    if let cgImage = self.ciContext.createCGImage(processed, from: rect, format: .RGBA8, colorSpace: self.displayColorSpace) {
+                        let uiImage = UIImage(cgImage: cgImage)
+                        self.previewCache.setObject(uiImage, forKey: cacheKey as NSString)
+                        results[style] = uiImage
+                    }
+                }
+                return results
+            }
+        }.value
+    }
+
+    // MARK: - Zero-OOM Direct-to-File Background Export
+
+    /// Renders the full-resolution image off the main thread inside an `autoreleasepool` and writes directly
+    /// to a temporary file URL (zero giant `Data` allocation in RAM).
+    public func exportToTemporaryFileAsync(
         source: CIImage,
         recipe: EditRecipe,
-        configuration: ExportConfiguration
-    ) -> Data? {
-        let fullProcessed = renderCIImage(source: source, recipe: recipe, applyGeometry: true, includeMetalPost: true, seed: 7.0)
-        let qualityOption: [CIImageRepresentationOption: Any] = [
-            kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: configuration.quality
-        ]
-
-        switch configuration.format {
-        case .heic:
-            if let heic = try? ciContext.heifRepresentation(
-                of: fullProcessed,
-                format: .RGBA8,
-                colorSpace: displayColorSpace,
-                options: qualityOption
-            ) {
-                return heic
+        format: ExportFormat,
+        quality: Double = 0.94,
+        filePrefix: String = "LuminaEdit"
+    ) async throws -> URL {
+        let box = SendableCIImageBox(image: source)
+        return try await Task.detached(priority: .userInitiated) { [weak self] in
+            guard let self else {
+                throw ImageExportError.failedToWriteRepresentation("Pipeline indisponível.")
             }
-            return ciContext.jpegRepresentation(of: fullProcessed, colorSpace: displayColorSpace, options: qualityOption)
+            return try self.exportToTemporaryFile(
+                source: box.image,
+                recipe: recipe,
+                format: format,
+                quality: quality,
+                filePrefix: filePrefix
+            )
+        }.value
+    }
 
-        case .jpeg:
-            return ciContext.jpegRepresentation(of: fullProcessed, colorSpace: displayColorSpace, options: qualityOption)
+    /// Synchronous worker intended to be called on a background thread inside `autoreleasepool`.
+    public func exportToTemporaryFile(
+        source: CIImage,
+        recipe: EditRecipe,
+        format: ExportFormat,
+        quality: Double = 0.94,
+        filePrefix: String = "LuminaEdit"
+    ) throws -> URL {
+        try autoreleasepool {
+            defer {
+                ciContext.clearCaches()
+            }
 
-        case .png:
-            return ciContext.pngRepresentation(of: fullProcessed, format: .RGBA8, colorSpace: displayColorSpace, options: [:])
+            let normalizedSource = normalizeOrigin(source)
+            let srcExtent = normalizedSource.extent
+            guard !srcExtent.isInfinite, !srcExtent.isEmpty, srcExtent.width > 0, srcExtent.height > 0 else {
+                throw ImageExportError.invalidSourceExtent
+            }
+
+            // Respect device GPU maximum image size & 48MP safety cap by proportionally downscaling only when needed.
+            let maxInputSize = ciContext.inputImageMaximumSize()
+            let maxOutputSize = ciContext.outputImageMaximumSize()
+            let maxSafeEdge = Double(min(
+                min(maxInputSize.width, maxInputSize.height),
+                min(maxOutputSize.width, maxOutputSize.height),
+                12_000
+            ))
+            let scale = ExportExtentValidator.safeScaleFactor(
+                width: Double(srcExtent.width),
+                height: Double(srcExtent.height),
+                maxEdge: maxSafeEdge,
+                maxPixels: 48_000_000.0
+            )
+
+            let workingSource: CIImage
+            if scale < 0.999 {
+                let targetLongEdge = max(srcExtent.width, srcExtent.height) * CGFloat(scale)
+                workingSource = makePreviewProxy(from: normalizedSource, maxLongEdge: targetLongEdge)
+            } else {
+                workingSource = normalizedSource
+            }
+
+            let processed = renderCIImage(
+                source: workingSource,
+                recipe: recipe,
+                applyGeometry: true,
+                includeMetalPost: true,
+                seed: 7.0
+            )
+
+            let finalBounds = processed.extent
+            guard !finalBounds.isInfinite, !finalBounds.isEmpty, finalBounds.width > 0, finalBounds.height > 0 else {
+                throw ImageExportError.invalidSourceExtent
+            }
+
+            // Enforce final output extent cap in case rotation/straighten expanded slightly.
+            let postScale = ExportExtentValidator.safeScaleFactor(
+                width: Double(finalBounds.width),
+                height: Double(finalBounds.height),
+                maxEdge: maxSafeEdge,
+                maxPixels: 48_000_000.0
+            )
+            let finalImage: CIImage
+            if postScale < 0.999 {
+                let longEdge = max(finalBounds.width, finalBounds.height) * CGFloat(postScale)
+                finalImage = makePreviewProxy(from: processed, maxLongEdge: longEdge)
+            } else {
+                finalImage = finalizeFiniteImage(processed, fallbackBounds: finalBounds)
+            }
+
+            let clampedQuality = min(max(quality, 0.5), 1.0)
+            let options: [CIImageRepresentationOption: Any] = [
+                kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: clampedQuality
+            ]
+
+            let sanitizedPrefix = filePrefix
+                .components(separatedBy: CharacterSet.alphanumerics.inverted)
+                .filter { !$0.isEmpty }
+                .joined(separator: "_")
+            let stem = sanitizedPrefix.isEmpty ? "LuminaEdit" : sanitizedPrefix
+            let uniqueID = UUID().uuidString.prefix(8)
+            let tempDir = FileManager.default.temporaryDirectory
+
+            switch format {
+            case .heic:
+                let heicURL = tempDir.appendingPathComponent("\(stem)_\(uniqueID).heic")
+                do {
+                    try ciContext.writeHEIFRepresentation(
+                        of: finalImage,
+                        to: heicURL,
+                        format: .RGBA8,
+                        colorSpace: displayColorSpace,
+                        options: options
+                    )
+                    return heicURL
+                } catch {
+                    // Clean up partial HEIC if any and gracefully fall back to JPEG (e.g. simulator without HEVC HW encoder)
+                    try? FileManager.default.removeItem(at: heicURL)
+                    let fallbackURL = tempDir.appendingPathComponent("\(stem)_\(uniqueID).jpg")
+                    do {
+                        try ciContext.writeJPEGRepresentation(
+                            of: finalImage,
+                            to: fallbackURL,
+                            colorSpace: displayColorSpace,
+                            options: options
+                        )
+                        return fallbackURL
+                    } catch let jpegError {
+                        try? FileManager.default.removeItem(at: fallbackURL)
+                        throw ImageExportError.failedToWriteRepresentation(jpegError.localizedDescription)
+                    }
+                }
+
+            case .jpeg:
+                let jpegURL = tempDir.appendingPathComponent("\(stem)_\(uniqueID).jpg")
+                do {
+                    try ciContext.writeJPEGRepresentation(
+                        of: finalImage,
+                        to: jpegURL,
+                        colorSpace: displayColorSpace,
+                        options: options
+                    )
+                    return jpegURL
+                } catch {
+                    try? FileManager.default.removeItem(at: jpegURL)
+                    throw ImageExportError.failedToWriteRepresentation(error.localizedDescription)
+                }
+            }
         }
     }
 
-    // MARK: - Stage Implementations
+    // MARK: - Finite Extent Helpers
+
+    private func finiteExtent(of image: CIImage, fallback: CGRect) -> CGRect {
+        let ext = image.extent
+        let candidate = FiniteExtentRect(
+            x: Double(ext.origin.x),
+            y: Double(ext.origin.y),
+            width: Double(ext.size.width),
+            height: Double(ext.size.height)
+        )
+        let fb = FiniteExtentRect(
+            x: Double(fallback.origin.x),
+            y: Double(fallback.origin.y),
+            width: Double(fallback.size.width),
+            height: Double(fallback.size.height)
+        )
+        if let resolved = ExportExtentValidator.resolveFiniteExtent(candidate: candidate, fallback: fb) {
+            return CGRect(x: resolved.x, y: resolved.y, width: resolved.width, height: resolved.height)
+        }
+        return CGRect(x: 0, y: 0, width: 1, height: 1)
+    }
 
     private func normalizeOrigin(_ image: CIImage) -> CIImage {
         let ext = image.extent
-        guard !ext.isInfinite, ext.origin != .zero else { return image }
+        guard !ext.isInfinite, !ext.isEmpty, ext.origin != .zero else { return image }
         return image.transformed(by: CGAffineTransform(translationX: -ext.origin.x, y: -ext.origin.y))
     }
+
+    private func finalizeFiniteImage(_ image: CIImage, fallbackBounds: CGRect) -> CIImage {
+        let validExtent = finiteExtent(of: image, fallback: fallbackBounds)
+        let cropped = image.cropped(to: validExtent)
+        return normalizeOrigin(cropped)
+    }
+
+    // MARK: - Stage Implementations
 
     private func applyGeometryStage(to input: CIImage, recipe: EditRecipe) -> CIImage {
         var image = normalizeOrigin(input)
@@ -247,62 +465,65 @@ public final class ImagePipeline: @unchecked Sendable {
         // Straighten angle with inscribed zoom so edges stay filled without black wedges
         if abs(recipe.straightenAngle) > 0.05 {
             let ext = image.extent
-            let radians = CGFloat(-recipe.straightenAngle * .pi / 180.0)
-            let absRad = abs(radians)
-            let w = ext.width
-            let h = ext.height
-            let cosA = cos(absRad)
-            let sinA = sin(absRad)
-            let scaleX = (w * cosA + h * sinA) / max(w, 1)
-            let scaleY = (w * sinA + h * cosA) / max(h, 1)
-            let inscribedScale = max(scaleX, scaleY)
+            if !ext.isInfinite && !ext.isEmpty {
+                let radians = CGFloat(-recipe.straightenAngle * .pi / 180.0)
+                let absRad = abs(radians)
+                let w = ext.width
+                let h = ext.height
+                let cosA = cos(absRad)
+                let sinA = sin(absRad)
+                let scaleX = (w * cosA + h * sinA) / max(w, 1)
+                let scaleY = (w * sinA + h * cosA) / max(h, 1)
+                let inscribedScale = max(scaleX, scaleY)
 
-            let center = CGPoint(x: ext.midX, y: ext.midY)
-            var transform = CGAffineTransform.identity
-            transform = transform.translatedBy(x: center.x, y: center.y)
-            transform = transform.rotated(by: radians)
-            transform = transform.scaledBy(x: inscribedScale, y: inscribedScale)
-            transform = transform.translatedBy(x: -center.x, y: -center.y)
+                let center = CGPoint(x: ext.midX, y: ext.midY)
+                var transform = CGAffineTransform.identity
+                transform = transform.translatedBy(x: center.x, y: center.y)
+                transform = transform.rotated(by: radians)
+                transform = transform.scaledBy(x: inscribedScale, y: inscribedScale)
+                transform = transform.translatedBy(x: -center.x, y: -center.y)
 
-            image = image.transformed(by: transform).cropped(to: ext)
-            image = normalizeOrigin(image)
+                image = image.transformed(by: transform).cropped(to: ext)
+                image = normalizeOrigin(image)
+            }
         }
 
         // Normalized crop rectangle (UI top-left normalized -> Core Image bottom-left)
         if !recipe.cropRect.isFull {
             let ext = image.extent
-            let r = recipe.cropRect.clamped()
-            let cropX = ext.origin.x + CGFloat(r.x) * ext.width
-            let cropW = max(1, CGFloat(r.width) * ext.width)
-            let cropH = max(1, CGFloat(r.height) * ext.height)
-            let cropY = ext.origin.y + (1.0 - CGFloat(r.y + r.height)) * ext.height
-            let rect = CGRect(x: cropX, y: cropY, width: cropW, height: cropH).intersection(ext)
-            if !rect.isEmpty {
-                image = image.cropped(to: rect)
-                image = normalizeOrigin(image)
+            if !ext.isInfinite && !ext.isEmpty {
+                let r = recipe.cropRect.clamped()
+                let cropX = ext.origin.x + CGFloat(r.x) * ext.width
+                let cropW = max(1, CGFloat(r.width) * ext.width)
+                let cropH = max(1, CGFloat(r.height) * ext.height)
+                let cropY = ext.origin.y + (1.0 - CGFloat(r.y + r.height)) * ext.height
+                let rect = CGRect(x: cropX, y: cropY, width: cropW, height: cropH).intersection(ext)
+                if !rect.isEmpty && !rect.isInfinite {
+                    image = image.cropped(to: rect)
+                    image = normalizeOrigin(image)
+                }
             }
         }
 
         return image
     }
 
-    private func applyLightStage(to input: CIImage, recipe: EditRecipe) -> CIImage {
+    private func applyLightStage(to input: CIImage, recipe: EditRecipe, bounds: CGRect) -> CIImage {
         var image = input
 
         if abs(recipe.exposure) > 0.002 {
             let exposure = CIFilter.exposureAdjust()
             exposure.inputImage = image
             exposure.ev = Float(recipe.exposure)
-            image = exposure.outputImage ?? image
+            image = exposure.outputImage?.cropped(to: bounds) ?? image
         }
 
         if abs(recipe.highlights) > 0.002 || abs(recipe.shadows) > 0.002 {
             let hs = CIFilter.highlightShadowAdjust()
             hs.inputImage = image
-            // Core Image highlightAmount: 1.0 neutral, lower recovers bright highlights
             hs.highlightAmount = Float(min(max(1.0 + recipe.highlights * 0.55, 0.25), 1.35))
             hs.shadowAmount = Float(min(max(recipe.shadows * 0.85, -0.75), 0.95))
-            image = hs.outputImage ?? image
+            image = hs.outputImage?.cropped(to: bounds) ?? image
         }
 
         if abs(recipe.blacks) > 0.002 || abs(recipe.whites) > 0.002 {
@@ -318,20 +539,20 @@ public final class ImagePipeline: @unchecked Sendable {
             curve.point2 = CGPoint(x: 0.50, y: 0.50)
             curve.point3 = CGPoint(x: 0.75, y: max(0.55, min(0.98, 0.75 + recipe.whites * 0.08)))
             curve.point4 = CGPoint(x: 1.0 - whiteBoost, y: 1.0 - whitePull)
-            image = curve.outputImage ?? image
+            image = curve.outputImage?.cropped(to: bounds) ?? image
         }
 
         if abs(recipe.contrast) > 0.002 {
             let controls = CIFilter.colorControls()
             controls.inputImage = image
             controls.contrast = Float(1.0 + recipe.contrast * 0.45)
-            image = controls.outputImage ?? image
+            image = controls.outputImage?.cropped(to: bounds) ?? image
         }
 
         return image
     }
 
-    private func applyColorStage(to input: CIImage, recipe: EditRecipe) -> CIImage {
+    private func applyColorStage(to input: CIImage, recipe: EditRecipe, bounds: CGRect) -> CIImage {
         var image = input
 
         if abs(recipe.temperature) > 0.002 || abs(recipe.tint) > 0.002 {
@@ -341,27 +562,27 @@ public final class ImagePipeline: @unchecked Sendable {
             let targetKelvin = 6500.0 - recipe.temperature * 2600.0
             let targetTint = -recipe.tint * 85.0
             temp.targetNeutral = CIVector(x: targetKelvin, y: targetTint)
-            image = temp.outputImage ?? image
+            image = temp.outputImage?.cropped(to: bounds) ?? image
         }
 
         if abs(recipe.vibrance) > 0.002 {
             let vib = CIFilter.vibrance()
             vib.inputImage = image
             vib.amount = Float(recipe.vibrance * 0.9)
-            image = vib.outputImage ?? image
+            image = vib.outputImage?.cropped(to: bounds) ?? image
         }
 
         if abs(recipe.saturation) > 0.002 {
             let sat = CIFilter.colorControls()
             sat.inputImage = image
             sat.saturation = Float(max(0.0, 1.0 + recipe.saturation))
-            image = sat.outputImage ?? image
+            image = sat.outputImage?.cropped(to: bounds) ?? image
         }
 
         return image
     }
 
-    private func applyPhotographicStyleCoreStage(to input: CIImage, recipe: EditRecipe) -> CIImage {
+    private func applyPhotographicStyleCoreStage(to input: CIImage, recipe: EditRecipe, bounds: CGRect) -> CIImage {
         let profile = recipe.styleID.profile
         guard recipe.styleID != .standard else { return input }
 
@@ -377,7 +598,7 @@ public final class ImagePipeline: @unchecked Sendable {
                 x: 6500.0 - profile.temperatureShift * weight * 1800.0,
                 y: -profile.tintShift * weight * 65.0
             )
-            image = temp.outputImage ?? image
+            image = temp.outputImage?.cropped(to: bounds) ?? image
         }
 
         if abs(profile.shadowLift) > 0.002 || abs(profile.highlightRoll) > 0.002 {
@@ -385,7 +606,7 @@ public final class ImagePipeline: @unchecked Sendable {
             hs.inputImage = image
             hs.highlightAmount = Float(min(max(1.0 + profile.highlightRoll * weight * 0.45, 0.35), 1.25))
             hs.shadowAmount = Float(min(max(profile.shadowLift * weight * 0.65, -0.55), 0.75))
-            image = hs.outputImage ?? image
+            image = hs.outputImage?.cropped(to: bounds) ?? image
         }
 
         let controls = CIFilter.colorControls()
@@ -397,32 +618,9 @@ public final class ImagePipeline: @unchecked Sendable {
             let targetSat = 1.0 + (profile.saturationScale - 1.0) * weight
             controls.saturation = Float(max(0.0, targetSat))
         }
-        image = controls.outputImage ?? image
+        image = controls.outputImage?.cropped(to: bounds) ?? image
 
         return image
-    }
-
-    private func applyCubeLUT(_ lut: CubeLUTData, intensity: Double, to input: CIImage) -> CIImage {
-        guard let filter = CIFilter(name: "CIColorCubeWithColorSpace") else { return input }
-        filter.setValue(input, forKey: kCIInputImageKey)
-        filter.setValue(lut.dimension, forKey: "inputCubeDimension")
-        filter.setValue(lut.rgbaFloat32Data, forKey: "inputCubeData")
-        filter.setValue(displayColorSpace, forKey: "inputColorSpace")
-        guard let lutOutput = filter.outputImage else { return input }
-
-        if intensity >= 0.995 {
-            return lutOutput
-        }
-
-        let alphaAdjust = CIFilter.colorMatrix()
-        alphaAdjust.inputImage = lutOutput
-        alphaAdjust.aVector = CIVector(x: 0, y: 0, z: 0, w: CGFloat(intensity))
-        guard let blendedTop = alphaAdjust.outputImage else { return lutOutput }
-
-        let composite = CIFilter.sourceOverCompositing()
-        composite.inputImage = blendedTop
-        composite.backgroundImage = input
-        return composite.outputImage?.cropped(to: input.extent) ?? lutOutput
     }
 
     // MARK: - Metal Post-Processing Stage
@@ -439,86 +637,111 @@ public final class ImagePipeline: @unchecked Sendable {
             || recipe.styleID == .amber
     }
 
-    private func runMetalPostProcess(image: CIImage, recipe: EditRecipe, seed: Float) -> CIImage? {
+    private func runMetalPostProcess(
+        image: CIImage,
+        bounds: CGRect,
+        recipe: EditRecipe,
+        seed: Float
+    ) -> CIImage? {
         guard let device,
               let commandQueue,
               let pipeline = computePipelineState else {
             return nil
         }
 
-        let ext = image.extent.integral
+        let ext = bounds.integral
         let width = Int(ext.width)
         let height = Int(ext.height)
         guard width > 0, height > 0 else { return nil }
 
-        let descriptor = MTLTextureDescriptor.texture2DDescriptor(
-            pixelFormat: .rgba16Float,
-            width: width,
-            height: height,
-            mipmapped: false
-        )
-        descriptor.usage = [.shaderRead, .shaderWrite]
-        descriptor.storageMode = .private
-
-        guard let inTexture = device.makeTexture(descriptor: descriptor),
-              let outTexture = device.makeTexture(descriptor: descriptor),
-              let commandBuffer = commandQueue.makeCommandBuffer() else {
+        // Guard against exceeding hardware 2D texture dimensions or safe memory budget (~28MP for 2x RGBA8 textures).
+        let maxTexEdge = Int(min(ciContext.outputImageMaximumSize().width, ciContext.outputImageMaximumSize().height, 12_000))
+        let totalPixels = width * height
+        guard width <= maxTexEdge, height <= maxTexEdge, totalPixels <= 30_000_000 else {
             return nil
         }
 
-        ciContext.render(
-            image,
-            to: inTexture,
-            commandBuffer: commandBuffer,
-            bounds: ext,
-            colorSpace: displayColorSpace
-        )
+        // Use RGBA8Unorm above 4MP to halve peak GPU memory during 24MP exports while preserving 8-bit export fidelity.
+        let pixelFormat: MTLPixelFormat = totalPixels > 4_000_000 ? .rgba8Unorm : .rgba16Float
 
-        let (shadowWarmth, highlightWarmth) = splitToneParameters(for: recipe.styleID)
-        let textureCode: Int32
-        switch recipe.textureMode {
-        case .none: textureCode = 0
-        case .fineFilm: textureCode = 1
-        case .silverHalide: textureCode = 2
-        case .organicPaper: textureCode = 3
-        case .softGlow: textureCode = 4
+        return autoreleasepool {
+            let descriptor = MTLTextureDescriptor.texture2DDescriptor(
+                pixelFormat: pixelFormat,
+                width: width,
+                height: height,
+                mipmapped: false
+            )
+            descriptor.usage = [.shaderRead, .shaderWrite]
+            descriptor.storageMode = .private
+
+            guard let inTexture = device.makeTexture(descriptor: descriptor),
+                  let outTexture = device.makeTexture(descriptor: descriptor),
+                  let commandBuffer = commandQueue.makeCommandBuffer() else {
+                return nil
+            }
+
+            ciContext.render(
+                image.cropped(to: ext),
+                to: inTexture,
+                commandBuffer: commandBuffer,
+                bounds: ext,
+                colorSpace: displayColorSpace
+            )
+
+            let (shadowWarmth, highlightWarmth) = splitToneParameters(for: recipe.styleID)
+            let textureCode: Int32
+            switch recipe.textureMode {
+            case .none: textureCode = 0
+            case .fineFilm: textureCode = 1
+            case .silverHalide: textureCode = 2
+            case .organicPaper: textureCode = 3
+            case .softGlow: textureCode = 4
+            }
+
+            var uniforms = LuminaPostUniforms(
+                styleTone: Float(recipe.styleTone),
+                styleColor: Float(recipe.styleColor),
+                stylePalette: Float(recipe.stylePalette),
+                vignette: Float(recipe.vignette),
+                grainAmount: Float(recipe.grainAmount),
+                grainSize: Float(recipe.grainSize),
+                textureMode: textureCode,
+                seed: seed,
+                shadowWarmth: shadowWarmth,
+                highlightWarmth: highlightWarmth,
+                monochrome: recipe.styleID.profile.isMonochrome ? 1.0 : 0.0
+            )
+
+            guard let encoder = commandBuffer.makeComputeCommandEncoder() else { return nil }
+            encoder.setComputePipelineState(pipeline)
+            encoder.setTexture(inTexture, index: 0)
+            encoder.setTexture(outTexture, index: 1)
+            encoder.setBytes(&uniforms, length: MemoryLayout<LuminaPostUniforms>.stride, index: 0)
+
+            let threadWidth = max(1, pipeline.threadExecutionWidth)
+            let threadHeight = max(1, pipeline.maxTotalThreadsPerThreadgroup / threadWidth)
+            let threadsPerGroup = MTLSize(width: threadWidth, height: threadHeight, depth: 1)
+            let threadgroups = MTLSize(
+                width: (width + threadWidth - 1) / threadWidth,
+                height: (height + threadHeight - 1) / threadHeight,
+                depth: 1
+            )
+            encoder.dispatchThreadgroups(threadgroups, threadsPerThreadgroup: threadsPerGroup)
+            encoder.endEncoding()
+
+            commandBuffer.commit()
+            commandBuffer.waitUntilCompleted()
+
+            if commandBuffer.status == .error {
+                return nil
+            }
+
+            // `CIImage(mtlTexture:)` has flipped Y unless oriented; Core Image rendered with bottom-left origin matches.
+            guard let textureImage = CIImage(mtlTexture: outTexture, options: [.colorSpace: displayColorSpace]) else {
+                return nil
+            }
+            return textureImage.cropped(to: CGRect(origin: .zero, size: ext.size))
         }
-
-        var uniforms = LuminaPostUniforms(
-            styleTone: Float(recipe.styleTone),
-            styleColor: Float(recipe.styleColor),
-            stylePalette: Float(recipe.stylePalette),
-            vignette: Float(recipe.vignette),
-            grainAmount: Float(recipe.grainAmount),
-            grainSize: Float(recipe.grainSize),
-            textureMode: textureCode,
-            seed: seed,
-            shadowWarmth: shadowWarmth,
-            highlightWarmth: highlightWarmth,
-            monochrome: recipe.styleID.profile.isMonochrome ? 1.0 : 0.0
-        )
-
-        guard let encoder = commandBuffer.makeComputeCommandEncoder() else { return nil }
-        encoder.setComputePipelineState(pipeline)
-        encoder.setTexture(inTexture, index: 0)
-        encoder.setTexture(outTexture, index: 1)
-        encoder.setBytes(&uniforms, length: MemoryLayout<LuminaPostUniforms>.stride, index: 0)
-
-        let threadWidth = pipeline.threadExecutionWidth
-        let threadHeight = max(1, pipeline.maxTotalThreadsPerThreadgroup / threadWidth)
-        let threadsPerGroup = MTLSize(width: threadWidth, height: threadHeight, depth: 1)
-        let threadgroups = MTLSize(
-            width: (width + threadWidth - 1) / threadWidth,
-            height: (height + threadHeight - 1) / threadHeight,
-            depth: 1
-        )
-        encoder.dispatchThreadgroups(threadgroups, threadsPerThreadgroup: threadsPerGroup)
-        encoder.endEncoding()
-
-        commandBuffer.commit()
-        commandBuffer.waitUntilCompleted()
-
-        return CIImage(mtlTexture: outTexture, options: [.colorSpace: displayColorSpace])
     }
 
     private func splitToneParameters(for style: PhotographicStyleID) -> (shadow: Float, highlight: Float) {
@@ -533,12 +756,35 @@ public final class ImagePipeline: @unchecked Sendable {
         }
     }
 
-    private func applyFallbackVignette(to input: CIImage, recipe: EditRecipe) -> CIImage {
-        guard abs(recipe.vignette) > 0.002 else { return input }
-        let vig = CIFilter.vignette()
-        vig.inputImage = input
-        vig.intensity = Float(-recipe.vignette * 1.6)
-        vig.radius = 1.6
-        return vig.outputImage?.cropped(to: input.extent) ?? input
+    /// Safe Core Image fallback if Metal compute is bypassed (e.g. ultra-high-res >30MP export on low-RAM device).
+    /// Every filter output is strictly cropped to `bounds` to guarantee finite extent.
+    private func applyFallbackPostStage(to input: CIImage, bounds: CGRect, recipe: EditRecipe) -> CIImage {
+        var image = input
+
+        if abs(recipe.styleTone) > 0.002 {
+            let gamma = CIFilter.gammaAdjust()
+            gamma.inputImage = image
+            let toneFactor = recipe.styleTone * (0.45 + 0.55 * recipe.stylePalette)
+            gamma.power = Float(pow(2.0, -toneFactor * 0.52))
+            image = gamma.outputImage?.cropped(to: bounds) ?? image
+        }
+
+        if !recipe.styleID.profile.isMonochrome && abs(recipe.styleColor) > 0.002 {
+            let controls = CIFilter.colorControls()
+            controls.inputImage = image
+            let cAmount = recipe.styleColor * (0.5 + 0.5 * recipe.stylePalette)
+            controls.saturation = Float(min(max(1.0 + cAmount * 0.45, 0.2), 1.65))
+            image = controls.outputImage?.cropped(to: bounds) ?? image
+        }
+
+        if abs(recipe.vignette) > 0.002 {
+            let vig = CIFilter.vignette()
+            vig.inputImage = image
+            vig.intensity = Float(-recipe.vignette * 1.6)
+            vig.radius = 1.6
+            image = vig.outputImage?.cropped(to: bounds) ?? image
+        }
+
+        return image.cropped(to: bounds)
     }
 }

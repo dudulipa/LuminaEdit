@@ -271,14 +271,15 @@ public struct CropControlsTray: View {
                         } label: {
                             Text(preset.displayName)
                                 .font(theme.typography.telemetrySmall)
-                                .foregroundStyle(selected ? palette.accent : palette.textSecondary)
+                                .monospacedDigit()
+                                .foregroundStyle(selected ? palette.textPrimary : palette.textSecondary)
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 7)
                                 .background(
-                                    Capsule().fill(selected ? palette.accentSoft : palette.surfaceElevated)
+                                    Capsule().fill(selected ? palette.glassSelectionFill : palette.surfaceElevated)
                                 )
                                 .overlay(
-                                    Capsule().strokeBorder(selected ? palette.accent.opacity(0.45) : palette.hairline, lineWidth: metrics.hairline)
+                                    Capsule().strokeBorder(selected ? palette.accent : palette.hairline, lineWidth: selected ? 1.0 : metrics.hairline)
                                 )
                         }
                         .buttonStyle(.plain)
@@ -315,11 +316,11 @@ public struct CropControlsTray: View {
             .padding(.vertical, 8)
             .background(
                 RoundedRectangle(cornerRadius: metrics.radiusSM, style: .continuous)
-                    .fill(active ? palette.accentSoft : palette.surfaceElevated)
+                    .fill(active ? palette.glassSelectionFill : palette.surfaceElevated)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: metrics.radiusSM, style: .continuous)
-                    .strokeBorder(active ? palette.accent.opacity(0.4) : palette.hairline, lineWidth: metrics.hairline)
+                    .strokeBorder(active ? palette.accent : palette.hairline, lineWidth: active ? 1.0 : metrics.hairline)
             )
         }
         .buttonStyle(.plain)

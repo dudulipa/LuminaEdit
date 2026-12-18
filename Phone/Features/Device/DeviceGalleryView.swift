@@ -70,7 +70,7 @@ public struct DeviceGalleryView: View {
                             }
                         }
                     }
-                    .padding(.bottom, metrics.dockHeight + metrics.spacingXL + 24)
+                    .padding(.bottom, metrics.dockHeight + 62)
                 }
             }
         }
@@ -137,14 +137,14 @@ public struct DeviceGalleryView: View {
                         } label: {
                             Text(filter.rawValue)
                                 .font(theme.typography.captionEmphasized)
-                                .foregroundStyle(active ? palette.accent : palette.textSecondary)
+                                .foregroundStyle(active ? palette.textPrimary : palette.textSecondary)
                                 .padding(.horizontal, metrics.spacingSM)
                                 .padding(.vertical, 7)
                                 .background(
-                                    Capsule().fill(active ? palette.accentSoft : palette.surfaceElevated)
+                                    Capsule().fill(active ? palette.glassSelectionFill : palette.surfaceElevated)
                                 )
                                 .overlay(
-                                    Capsule().strokeBorder(active ? palette.accent.opacity(0.35) : palette.hairline, lineWidth: metrics.hairline)
+                                    Capsule().strokeBorder(active ? palette.accent : palette.hairline, lineWidth: active ? 1.0 : metrics.hairline)
                                 )
                         }
                         .buttonStyle(.plain)

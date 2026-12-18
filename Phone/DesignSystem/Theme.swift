@@ -43,7 +43,7 @@ public enum AppThemeMode: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-/// Calibrated darkroom color tokens designed to preserve color accuracy while editing photos.
+/// Calibrated darkroom color tokens designed for neutral color accuracy and pure iOS 26 Liquid Glass.
 public struct LuminaPalette: Sendable {
     public let mode: AppThemeMode
     public let preferredColorScheme: ColorScheme
@@ -61,9 +61,11 @@ public struct LuminaPalette: Sendable {
     public let textOnPhoto: Color
     public let textOnPhotoSecondary: Color
 
-    /// Restrained optical tungsten-amber accent inspired by camera index dots and darkroom lamps.
+    /// Refined luminous gold micro-accent reserved for active dots, primary CTAs, and active rulers.
     public let accent: Color
     public let accentSoft: Color
+    /// Crisp translucent selection highlight inside native Liquid Glass capsules (never brown/muddy).
+    public let glassSelectionFill: Color
     public let hairline: Color
     public let hairlineStrong: Color
     public let destructive: Color
@@ -82,58 +84,60 @@ public struct LuminaPalette: Sendable {
             return LuminaPalette(
                 mode: .light,
                 preferredColorScheme: .light,
-                canvas: Color(red: 0.961, green: 0.955, blue: 0.938),
-                canvasViewport: Color(red: 0.922, green: 0.914, blue: 0.892),
-                surface: Color(red: 0.996, green: 0.994, blue: 0.988),
-                surfaceElevated: Color(red: 0.938, green: 0.931, blue: 0.912),
-                surfaceSubtle: Color(red: 0.905, green: 0.898, blue: 0.878),
-                textPrimary: Color(red: 0.086, green: 0.086, blue: 0.094),
-                textSecondary: Color(red: 0.376, green: 0.372, blue: 0.392),
-                textTertiary: Color(red: 0.556, green: 0.549, blue: 0.568),
-                textOnAccent: Color(red: 0.995, green: 0.992, blue: 0.985),
-                textOnPhoto: Color(red: 0.985, green: 0.982, blue: 0.975),
-                textOnPhotoSecondary: Color(red: 0.880, green: 0.872, blue: 0.855),
-                accent: Color(red: 0.768, green: 0.365, blue: 0.153),
-                accentSoft: Color(red: 0.768, green: 0.365, blue: 0.153).opacity(0.13),
-                hairline: Color.black.opacity(0.085),
-                hairlineStrong: Color.black.opacity(0.16),
-                destructive: Color(red: 0.780, green: 0.255, blue: 0.220),
-                positive: Color(red: 0.180, green: 0.490, blue: 0.355),
-                photoScrimTop: Color.black.opacity(0.32),
-                photoScrimBottom: Color.black.opacity(0.68),
-                glassFallbackTint: Color.white.opacity(0.72),
+                canvas: Color(red: 0.965, green: 0.965, blue: 0.972),
+                canvasViewport: Color(red: 0.935, green: 0.935, blue: 0.945),
+                surface: Color(red: 1.0, green: 1.0, blue: 1.0),
+                surfaceElevated: Color(red: 0.945, green: 0.945, blue: 0.955),
+                surfaceSubtle: Color(red: 0.895, green: 0.895, blue: 0.910),
+                textPrimary: Color(red: 0.075, green: 0.075, blue: 0.085),
+                textSecondary: Color(red: 0.360, green: 0.365, blue: 0.385),
+                textTertiary: Color(red: 0.545, green: 0.550, blue: 0.575),
+                textOnAccent: Color(red: 1.0, green: 1.0, blue: 1.0),
+                textOnPhoto: Color(red: 0.990, green: 0.990, blue: 0.995),
+                textOnPhotoSecondary: Color.white.opacity(0.78),
+                accent: Color(red: 0.820, green: 0.530, blue: 0.145),
+                accentSoft: Color(red: 0.820, green: 0.530, blue: 0.145).opacity(0.12),
+                glassSelectionFill: Color.black.opacity(0.08),
+                hairline: Color.black.opacity(0.08),
+                hairlineStrong: Color.black.opacity(0.15),
+                destructive: Color(red: 0.835, green: 0.235, blue: 0.215),
+                positive: Color(red: 0.175, green: 0.640, blue: 0.360),
+                photoScrimTop: Color.black.opacity(0.28),
+                photoScrimBottom: Color.black.opacity(0.72),
+                glassFallbackTint: Color.white.opacity(0.76),
                 overlayStroke: Color.white.opacity(0.45),
                 cropMask: Color.black.opacity(0.54),
-                shadowSoft: Color.black.opacity(0.24)
+                shadowSoft: Color.black.opacity(0.20)
             )
 
         case .darkGray:
             return LuminaPalette(
                 mode: .darkGray,
                 preferredColorScheme: .dark,
-                canvas: Color(red: 0.110, green: 0.110, blue: 0.118),
-                canvasViewport: Color(red: 0.075, green: 0.075, blue: 0.082),
-                surface: Color(red: 0.153, green: 0.153, blue: 0.165),
-                surfaceElevated: Color(red: 0.196, green: 0.196, blue: 0.212),
-                surfaceSubtle: Color(red: 0.235, green: 0.235, blue: 0.252),
-                textPrimary: Color(red: 0.952, green: 0.946, blue: 0.932),
-                textSecondary: Color(red: 0.655, green: 0.648, blue: 0.635),
-                textTertiary: Color(red: 0.460, green: 0.456, blue: 0.472),
-                textOnAccent: Color(red: 0.080, green: 0.068, blue: 0.055),
-                textOnPhoto: Color(red: 0.975, green: 0.972, blue: 0.964),
-                textOnPhotoSecondary: Color(red: 0.850, green: 0.842, blue: 0.825),
-                accent: Color(red: 0.890, green: 0.580, blue: 0.282),
-                accentSoft: Color(red: 0.890, green: 0.580, blue: 0.282).opacity(0.18),
-                hairline: Color.white.opacity(0.085),
-                hairlineStrong: Color.white.opacity(0.17),
-                destructive: Color(red: 0.894, green: 0.353, blue: 0.318),
-                positive: Color(red: 0.294, green: 0.659, blue: 0.490),
-                photoScrimTop: Color.black.opacity(0.42),
-                photoScrimBottom: Color.black.opacity(0.76),
-                glassFallbackTint: Color(red: 0.16, green: 0.16, blue: 0.17).opacity(0.78),
+                canvas: Color(red: 0.095, green: 0.096, blue: 0.105),
+                canvasViewport: Color(red: 0.055, green: 0.056, blue: 0.062),
+                surface: Color(red: 0.145, green: 0.147, blue: 0.158),
+                surfaceElevated: Color(red: 0.190, green: 0.193, blue: 0.208),
+                surfaceSubtle: Color(red: 0.245, green: 0.248, blue: 0.265),
+                textPrimary: Color(red: 0.975, green: 0.975, blue: 0.985),
+                textSecondary: Color.white.opacity(0.66),
+                textTertiary: Color.white.opacity(0.44),
+                textOnAccent: Color(red: 0.060, green: 0.055, blue: 0.045),
+                textOnPhoto: Color(red: 0.985, green: 0.985, blue: 0.992),
+                textOnPhotoSecondary: Color.white.opacity(0.76),
+                accent: Color(red: 0.955, green: 0.725, blue: 0.320),
+                accentSoft: Color(red: 0.955, green: 0.725, blue: 0.320).opacity(0.16),
+                glassSelectionFill: Color.white.opacity(0.16),
+                hairline: Color.white.opacity(0.10),
+                hairlineStrong: Color.white.opacity(0.18),
+                destructive: Color(red: 0.945, green: 0.355, blue: 0.330),
+                positive: Color(red: 0.235, green: 0.760, blue: 0.445),
+                photoScrimTop: Color.black.opacity(0.36),
+                photoScrimBottom: Color.black.opacity(0.78),
+                glassFallbackTint: Color(red: 0.15, green: 0.15, blue: 0.17).opacity(0.76),
                 overlayStroke: Color.white.opacity(0.45),
-                cropMask: Color.black.opacity(0.58),
-                shadowSoft: Color.black.opacity(0.35)
+                cropMask: Color.black.opacity(0.60),
+                shadowSoft: Color.black.opacity(0.34)
             )
 
         case .megaDark:
@@ -142,50 +146,54 @@ public struct LuminaPalette: Sendable {
                 preferredColorScheme: .dark,
                 canvas: Color(red: 0.000, green: 0.000, blue: 0.000),
                 canvasViewport: Color(red: 0.000, green: 0.000, blue: 0.000),
-                surface: Color(red: 0.062, green: 0.062, blue: 0.070),
-                surfaceElevated: Color(red: 0.102, green: 0.102, blue: 0.114),
-                surfaceSubtle: Color(red: 0.145, green: 0.145, blue: 0.160),
-                textPrimary: Color(red: 0.968, green: 0.964, blue: 0.952),
-                textSecondary: Color(red: 0.615, green: 0.612, blue: 0.630),
-                textTertiary: Color(red: 0.400, green: 0.398, blue: 0.420),
-                textOnAccent: Color(red: 0.050, green: 0.042, blue: 0.032),
-                textOnPhoto: Color(red: 0.985, green: 0.982, blue: 0.975),
-                textOnPhotoSecondary: Color(red: 0.840, green: 0.834, blue: 0.820),
-                accent: Color(red: 0.930, green: 0.632, blue: 0.328),
-                accentSoft: Color(red: 0.930, green: 0.632, blue: 0.328).opacity(0.20),
-                hairline: Color.white.opacity(0.095),
+                surface: Color(red: 0.070, green: 0.071, blue: 0.078),
+                surfaceElevated: Color(red: 0.115, green: 0.117, blue: 0.128),
+                surfaceSubtle: Color(red: 0.175, green: 0.178, blue: 0.192),
+                textPrimary: Color(red: 0.985, green: 0.985, blue: 0.992),
+                textSecondary: Color.white.opacity(0.65),
+                textTertiary: Color.white.opacity(0.42),
+                textOnAccent: Color(red: 0.045, green: 0.040, blue: 0.032),
+                textOnPhoto: Color(red: 0.990, green: 0.990, blue: 0.996),
+                textOnPhotoSecondary: Color.white.opacity(0.75),
+                accent: Color(red: 0.965, green: 0.745, blue: 0.345),
+                accentSoft: Color(red: 0.965, green: 0.745, blue: 0.345).opacity(0.18),
+                glassSelectionFill: Color.white.opacity(0.17),
+                hairline: Color.white.opacity(0.10),
                 hairlineStrong: Color.white.opacity(0.20),
-                destructive: Color(red: 0.930, green: 0.380, blue: 0.345),
-                positive: Color(red: 0.325, green: 0.700, blue: 0.525),
-                photoScrimTop: Color.black.opacity(0.46),
-                photoScrimBottom: Color.black.opacity(0.82),
-                glassFallbackTint: Color(red: 0.07, green: 0.07, blue: 0.08).opacity(0.84),
-                overlayStroke: Color.white.opacity(0.50),
-                cropMask: Color.black.opacity(0.66),
-                shadowSoft: Color.black.opacity(0.45)
+                destructive: Color(red: 0.960, green: 0.375, blue: 0.345),
+                positive: Color(red: 0.255, green: 0.790, blue: 0.465),
+                photoScrimTop: Color.black.opacity(0.42),
+                photoScrimBottom: Color.black.opacity(0.84),
+                glassFallbackTint: Color(red: 0.08, green: 0.08, blue: 0.09).opacity(0.82),
+                overlayStroke: Color.white.opacity(0.48),
+                cropMask: Color.black.opacity(0.68),
+                shadowSoft: Color.black.opacity(0.44)
             )
         }
     }
 }
 
+/// Cohesive 100% SF Pro typographic hierarchy with intentional weights and tabular numerals.
 public struct LuminaTypography: Sendable {
-    public let wordmark = Font.system(.title2, design: .serif, weight: .semibold)
-    public let screenTitle = Font.system(.title3, design: .default, weight: .semibold)
-    public let heroTitle = Font.system(.title2, design: .serif, weight: .medium)
+    public let wordmark = Font.system(.title2, design: .default, weight: .bold)
+    public let screenTitle = Font.system(.title3, design: .default, weight: .bold)
+    public let heroTitle = Font.system(.title2, design: .default, weight: .semibold)
     public let sectionTitle = Font.system(.headline, design: .default, weight: .semibold)
     public let cardTitle = Font.system(.subheadline, design: .default, weight: .semibold)
     public let body = Font.system(.subheadline, design: .default, weight: .regular)
-    public let bodyEmphasized = Font.system(.subheadline, design: .default, weight: .medium)
-    public let label = Font.system(.footnote, design: .default, weight: .medium)
+    public let bodyEmphasized = Font.system(.subheadline, design: .default, weight: .semibold)
+    public let label = Font.system(.footnote, design: .default, weight: .semibold)
     public let caption = Font.system(.caption, design: .default, weight: .regular)
     public let captionEmphasized = Font.system(.caption, design: .default, weight: .semibold)
     public let micro = Font.system(.caption2, design: .default, weight: .medium)
-    /// Tabular viewfinder typography for EV stops, Kelvin, crop angles, and pixel dimensions.
-    public let telemetry = Font.system(.footnote, design: .monospaced, weight: .medium)
-    public let telemetrySmall = Font.system(.caption2, design: .monospaced, weight: .medium)
-    public let telemetryLarge = Font.system(.callout, design: .monospaced, weight: .semibold)
-    public let padAxis = Font.system(size: 8.5, weight: .semibold, design: .monospaced)
-    public let badgeMicro = Font.system(size: 9.5, weight: .semibold, design: .monospaced)
+    /// SF Pro tabular readouts (use with `.monospacedDigit()`) for EV stops, angles, and pixel dimensions.
+    public let telemetry = Font.system(.footnote, design: .default, weight: .medium)
+    public let telemetrySmall = Font.system(.caption2, design: .default, weight: .semibold)
+    public let telemetryLarge = Font.system(.callout, design: .default, weight: .semibold)
+    public let stylePill = Font.system(size: 11.5, weight: .semibold, design: .default)
+    public let padAxis = Font.system(size: 9.0, weight: .semibold, design: .default)
+    public let badgeMicro = Font.system(size: 10.0, weight: .semibold, design: .default)
+    public let rulerReadout = Font.system(size: 46, weight: .semibold, design: .default)
     public let emptyStateIcon = Font.system(size: 36, weight: .light)
 
     public init() {}
@@ -208,7 +216,7 @@ public struct LuminaMetrics: Sendable {
 
     public let hairline: CGFloat = 0.5
     public let touchTarget: CGFloat = 44
-    public let dockHeight: CGFloat = 58
+    public let dockHeight: CGFloat = 56
     public let gridGap: CGFloat = 2
 
     public init() {}

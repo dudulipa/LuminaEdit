@@ -44,7 +44,7 @@ public struct EditsLibraryView: View {
                 }
                 .padding(.horizontal, metrics.spacingMD)
                 .padding(.top, metrics.spacingSM)
-                .padding(.bottom, metrics.dockHeight + metrics.spacingXL + 24)
+                .padding(.bottom, metrics.dockHeight + 62)
             }
             .background(palette.canvas.ignoresSafeArea())
 
@@ -100,10 +100,10 @@ public struct EditsLibraryView: View {
         }
         .padding(.horizontal, metrics.spacingSM)
         .padding(.vertical, metrics.spacingXS + 2)
-        .background(palette.accentSoft, in: RoundedRectangle(cornerRadius: metrics.radiusSM, style: .continuous))
+        .background(palette.surfaceElevated, in: RoundedRectangle(cornerRadius: metrics.radiusSM, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: metrics.radiusSM, style: .continuous)
-                .strokeBorder(palette.accent.opacity(0.35), lineWidth: metrics.hairline)
+                .strokeBorder(palette.hairlineStrong, lineWidth: metrics.hairline)
         )
     }
 

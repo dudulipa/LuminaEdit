@@ -272,22 +272,21 @@ jobs:
 
           # Device Gallery & Edits Library
           capture "04_device_darkGray" "dark" "device" "darkGray"
-          capture "05_device_light" "light" "device" "light"
-          capture "06_edits_darkGray" "dark" "edits" "darkGray"
-          capture "07_edits_megaDark" "dark" "edits" "megaDark"
+          capture "05_edits_darkGray" "dark" "edits" "darkGray"
 
-          # Editor Scenarios (Adjustments, Styles 2D Pad, Presets, Crop, Export)
-          capture "08_editor_adjustments_darkGray" "dark" "editor" "darkGray" "adjustments"
-          capture "09_editor_stylesPad_darkGray" "dark" "editor" "darkGray" "stylesPad"
-          capture "10_editor_stylesPad_light" "light" "editor" "light" "stylesPad"
-          capture "11_editor_presets_darkGray" "dark" "editor" "darkGray" "presets"
-          capture "12_editor_crop_megaDark" "dark" "editor" "megaDark" "crop"
-          capture "13_editor_export_darkGray" "dark" "editor" "darkGray" "export"
+          # Editor Scenarios (Styles Carousel, Styles 2D Dot Matrix Pad, Adjustments, Crop, Simplified Export)
+          capture "06_editor_styles_carousel_darkGray" "dark" "editor" "darkGray" "stylesCarousel"
+          capture "07_editor_styles_carousel_light" "light" "editor" "light" "stylesCarousel"
+          capture "08_editor_styles_pad_darkGray" "dark" "editor" "darkGray" "stylesPad"
+          capture "09_editor_styles_pad_light" "light" "editor" "light" "stylesPad"
+          capture "10_editor_adjustments_darkGray" "dark" "editor" "darkGray" "adjustments"
+          capture "11_editor_crop_megaDark" "dark" "editor" "megaDark" "crop"
+          capture "12_editor_export_darkGray" "dark" "editor" "darkGray" "export"
 
           # Accessibility Dynamic Type (UICTContentSizeCategoryAccessibilityL)
           xcrun simctl ui "$SIM_UDID" content_size accessibility-large
-          capture "14_a11y_home_darkGray" "dark" "home" "darkGray"
-          capture "15_a11y_editor_adjustments_darkGray" "dark" "editor" "darkGray" "adjustments"
+          capture "13_a11y_home_darkGray" "dark" "home" "darkGray"
+          capture "14_a11y_editor_adjustments_darkGray" "dark" "editor" "darkGray" "adjustments"
 
           ls -lh screenshots/
 

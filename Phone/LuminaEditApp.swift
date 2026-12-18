@@ -26,36 +26,33 @@ public enum RootTab: String, CaseIterable, Identifiable, Sendable {
 }
 
 public enum EditorToolTab: String, CaseIterable, Identifiable, Sendable {
-    case adjustments
     case styles
-    case presets
+    case adjustments
     case crop
 
     public var id: String { rawValue }
 
     public var title: String {
         switch self {
-        case .adjustments: return "Ajustes"
         case .styles: return "Estilos"
-        case .presets: return "Presets"
+        case .adjustments: return "Ajustes"
         case .crop: return "Corte"
         }
     }
 
     public var iconName: String {
         switch self {
+        case .styles: return "circle.grid.3x3"
         case .adjustments: return "dial.medium"
-        case .styles: return "circle.grid.2x2"
-        case .presets: return "camera.filters"
         case .crop: return "crop.rotate"
         }
     }
 }
 
 public enum MockEditorScenario: String, Sendable {
-    case adjustments
+    case stylesCarousel
     case stylesPad
-    case presets
+    case adjustments
     case crop
     case export
 }
@@ -88,9 +85,9 @@ public struct LaunchConfiguration: Sendable {
 
         let scenario: MockEditorScenario?
         switch value(after: "-mockScenario")?.lowercased() {
+        case "stylescarousel", "styles": scenario = .stylesCarousel
+        case "stylespad", "pad": scenario = .stylesPad
         case "adjustments": scenario = .adjustments
-        case "stylespad", "styles": scenario = .stylesPad
-        case "presets": scenario = .presets
         case "crop": scenario = .crop
         case "export": scenario = .export
         default: scenario = nil

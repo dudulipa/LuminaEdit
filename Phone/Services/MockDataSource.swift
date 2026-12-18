@@ -176,7 +176,7 @@ public final class MockDataSource: @unchecked Sendable {
                 isFavorite: false
             ),
             ProjectDocument(
-                id: UUID(uuidString: "B2000001-0000-4000-8000-000000000004")!,
+                id: UUID(uuidString: "B2000001-0000-4000-8000-000000000004") ?? UUID(),
                 title: "Arco em Travertino",
                 source: .mockAsset(id: "studio_amber"),
                 recipe: EditRecipe(
@@ -202,96 +202,6 @@ public final class MockDataSource: @unchecked Sendable {
                 isFavorite: false
             )
         ]
-    }
-
-    public func makeSampleCustomPresets() -> [PresetItem] {
-        let now = Date(timeIntervalSince1970: 1_765_850_000)
-        return [
-            PresetItem(
-                id: UUID(uuidString: "C3000001-0000-4000-8000-000000000001")!,
-                name: "Kodak 2383 Warm",
-                category: "Importados",
-                sourceKind: .cubeLUT,
-                recipe: EditRecipe(
-                    contrast: 0.16,
-                    highlights: -0.18,
-                    temperature: 0.14,
-                    textureMode: .fineFilm,
-                    grainAmount: 0.20,
-                    styleID: .cinema,
-                    styleTone: -0.14,
-                    styleColor: 0.10,
-                    stylePalette: 0.68,
-                    lutTitle: "Kodak 2383 Warm",
-                    lutFileName: "mock_kodak2383.cube"
-                ),
-                lutFileName: "mock_kodak2383.cube",
-                lutDimension: 17,
-                createdAt: now,
-                updatedAt: now
-            ),
-            PresetItem(
-                id: UUID(uuidString: "C3000001-0000-4000-8000-000000000002")!,
-                name: "Leica M11 Editorial",
-                category: "Importados",
-                sourceKind: .xmp,
-                recipe: EditRecipe(
-                    exposure: 0.12,
-                    contrast: 0.20,
-                    highlights: -0.26,
-                    shadows: 0.14,
-                    blacks: -0.10,
-                    temperature: 0.08,
-                    vibrance: -0.06,
-                    sharpness: 0.24,
-                    vignette: -0.16,
-                    styleID: .natural,
-                    styleTone: 0.02,
-                    styleColor: 0.04,
-                    stylePalette: 0.60
-                ),
-                createdAt: now.addingTimeInterval(-3600),
-                updatedAt: now.addingTimeInterval(-3600)
-            )
-        ]
-    }
-
-    /// Registers a deterministic synthetic 17x17x17 cinematic warm LUT in the pipeline for mock previews.
-    public func registerMockLUTIfNeeded() {
-        let key = "mock_kodak2383.cube"
-        guard ImagePipeline.shared.cachedLUT(forKey: key) == nil else { return }
-        let n = 17
-        var rgba: [Float] = []
-        rgba.reserveCapacity(n * n * n * 4)
-        for b in 0..<n {
-            for g in 0..<n {
-                for r in 0..<n {
-                    let rf = Float(r) / Float(n - 1)
-                    let gf = Float(g) / Float(n - 1)
-                    let bf = Float(b) / Float(n - 1)
-                    // Subtle filmic teal-shadow / warm-highlight S-curve
-                    let sR = rf * rf * (3 - 2 * rf)
-                    let sG = gf * gf * (3 - 2 * gf)
-                    let sB = bf * bf * (3 - 2 * bf)
-                    let outR = min(max(rf * 0.65 + sR * 0.35 + 0.025 * rf, 0), 1)
-                    let outG = min(max(gf * 0.68 + sG * 0.32 + 0.008 * (1 - gf), 0), 1)
-                    let outB = min(max(bf * 0.68 + sB * 0.32 + 0.03 * (1 - bf) - 0.02 * bf, 0), 1)
-                    rgba.append(outR)
-                    rgba.append(outG)
-                    rgba.append(outB)
-                    rgba.append(1.0)
-                }
-            }
-        }
-        let data = rgba.withUnsafeBufferPointer { Data(buffer: $0) }
-        let lut = CubeLUTData(
-            title: "Kodak 2383 Warm",
-            dimension: n,
-            domainMin: .zero,
-            domainMax: .one,
-            rgbaFloat32Data: data
-        )
-        ImagePipeline.shared.registerLUT(lut, forKey: key)
     }
 
     /// Generates a rich, gallery-grade procedural photograph in memory for the given mock asset ID.

@@ -1,18 +1,19 @@
 import SwiftUI
 import UIKit
 
-/// Native iOS 26 Liquid Glass surface modifier with clean optical hairline and fallback.
+/// True native iOS 26 Liquid Glass surface modifier — clean refraction with native specular rim,
+/// zero muddy opaque tint fills or artificial gray borders.
 public struct LuminaGlassSurfaceModifier<S: InsettableShape>: ViewModifier {
     @Environment(ThemeManager.self) private var theme
 
     let shape: S
     let interactive: Bool
-    let tint: Color?
+    let clearStyle: Bool
 
-    public nonisolated init(shape: S, interactive: Bool, tint: Color?) {
+    public nonisolated init(shape: S, interactive: Bool, clearStyle: Bool = false) {
         self.shape = shape
         self.interactive = interactive
-        self.tint = tint
+        self.clearStyle = clearStyle
     }
 
     public func body(content: Content) -> some View {
@@ -21,10 +22,7 @@ public struct LuminaGlassSurfaceModifier<S: InsettableShape>: ViewModifier {
 
         if #available(iOS 26.0, *) {
             let baseGlass: Glass = {
-                var g = Glass.regular
-                if let tint {
-                    g = g.tint(tint)
-                }
+                var g: Glass = clearStyle ? .clear : .regular
                 if interactive {
                     g = g.interactive()
                 }
@@ -32,11 +30,6 @@ public struct LuminaGlassSurfaceModifier<S: InsettableShape>: ViewModifier {
             }()
             content
                 .glassEffect(baseGlass, in: shape)
-                .overlay(
-                    shape
-                        .strokeBorder(palette.hairline, lineWidth: metrics.hairline)
-                        .allowsHitTesting(false)
-                )
         } else {
             content
                 .background(palette.glassFallbackTint, in: shape)
@@ -54,17 +47,17 @@ public extension View {
     nonisolated func luminaGlass<S: InsettableShape>(
         in shape: S,
         interactive: Bool = false,
-        tint: Color? = nil
+        clear: Bool = false
     ) -> some View {
-        modifier(LuminaGlassSurfaceModifier(shape: shape, interactive: interactive, tint: tint))
+        modifier(LuminaGlassSurfaceModifier(shape: shape, interactive: interactive, clearStyle: clear))
     }
 
-    nonisolated func luminaGlassCapsule(interactive: Bool = false, tint: Color? = nil) -> some View {
-        luminaGlass(in: Capsule(), interactive: interactive, tint: tint)
+    nonisolated func luminaGlassCapsule(interactive: Bool = false, clear: Bool = false) -> some View {
+        luminaGlass(in: Capsule(), interactive: interactive, clear: clear)
     }
 
-    nonisolated func luminaGlassCard(cornerRadius: CGFloat, interactive: Bool = false, tint: Color? = nil) -> some View {
-        luminaGlass(in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous), interactive: interactive, tint: tint)
+    nonisolated func luminaGlassCard(cornerRadius: CGFloat, interactive: Bool = false, clear: Bool = false) -> some View {
+        luminaGlass(in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous), interactive: interactive, clear: clear)
     }
 }
 
@@ -89,7 +82,7 @@ public struct LuminaGlassGroup<Content: View>: View {
     }
 }
 
-/// Circular 44pt Liquid Glass icon orb for top bars and floating thumb actions.
+/// Circular 44pt native Liquid Glass icon orb for top bars and floating thumb actions.
 public struct LuminaGlassIconOrb: View {
     @Environment(ThemeManager.self) private var theme
 
@@ -122,11 +115,11 @@ public struct LuminaGlassIconOrb: View {
             action()
         } label: {
             Image(systemName: systemName)
-                .font(theme.typography.bodyEmphasized)
+                .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(isDisabled ? palette.textTertiary : (isActive ? palette.accent : palette.textPrimary))
                 .frame(width: metrics.touchTarget, height: metrics.touchTarget)
                 .contentShape(Circle())
-                .luminaGlass(in: Circle(), interactive: !isDisabled, tint: isActive ? palette.accentSoft : nil)
+                .luminaGlass(in: Circle(), interactive: !isDisabled)
         }
         .buttonStyle(.plain)
         .disabled(isDisabled)
@@ -170,10 +163,10 @@ public struct LuminaGlassPillButton: View {
             }
             action()
         } label: {
-            HStack(spacing: metrics.spacingXS) {
+            HStack(spacing: 6) {
                 if let systemName {
                     Image(systemName: systemName)
-                        .font(theme.typography.label)
+                        .font(.system(size: 13.5, weight: .semibold))
                 }
                 Text(title)
                     .font(theme.typography.label)
@@ -187,7 +180,8 @@ public struct LuminaGlassPillButton: View {
                     Capsule().fill(palette.accent)
                 }
             }
-            .luminaGlassCapsule(interactive: !isDisabled, tint: prominent ? palette.accent.opacity(0.85) : nil)
+            .contentShape(Capsule())
+            .modifier(ProminentOrGlassModifier(prominent: prominent, interactive: !isDisabled))
         }
         .buttonStyle(.plain)
         .disabled(isDisabled)
@@ -195,7 +189,20 @@ public struct LuminaGlassPillButton: View {
     }
 }
 
-/// Minimalist camera-viewfinder telemetry tag (`4032 × 3024`, `ORIGINAL`, `+0.4 EV`).
+private struct ProminentOrGlassModifier: ViewModifier {
+    let prominent: Bool
+    let interactive: Bool
+
+    func body(content: Content) -> some View {
+        if prominent {
+            content
+        } else {
+            content.luminaGlassCapsule(interactive: interactive)
+        }
+    }
+}
+
+/// Minimalist SF Pro tabular tag (`4032 × 3024`, `ORIGINAL`).
 public struct LuminaTelemetryBadge: View {
     @Environment(ThemeManager.self) private var theme
 
@@ -222,26 +229,34 @@ public struct LuminaTelemetryBadge: View {
                     ? palette.accent
                     : (overPhoto ? palette.textOnPhoto : palette.textSecondary)
             )
-            .padding(.horizontal, metrics.spacingXS)
-            .padding(.vertical, metrics.spacingXXS)
-            .background(
-                Capsule().fill(
-                    overPhoto
-                        ? palette.photoScrimBottom.opacity(0.75)
-                        : (emphasized ? palette.accentSoft : palette.surfaceElevated)
-                )
-            )
-            .overlay(
-                Capsule()
-                    .strokeBorder(
-                        overPhoto ? Color.white.opacity(0.18) : palette.hairline,
-                        lineWidth: metrics.hairline
-                    )
-            )
+            .padding(.horizontal, 9)
+            .padding(.vertical, 4)
+            .background {
+                if !overPhoto {
+                    Capsule().fill(palette.surfaceElevated)
+                }
+            }
+            .modifier(OverPhotoGlassBadgeModifier(overPhoto: overPhoto, hairline: palette.hairline, lineWidth: metrics.hairline))
     }
 }
 
-/// Editorial section heading with optional trailing metadata or button.
+private struct OverPhotoGlassBadgeModifier: ViewModifier {
+    let overPhoto: Bool
+    let hairline: Color
+    let lineWidth: CGFloat
+
+    func body(content: Content) -> some View {
+        if overPhoto {
+            content.luminaGlassCapsule(interactive: false)
+        } else {
+            content.overlay(
+                Capsule().strokeBorder(hairline, lineWidth: lineWidth)
+            )
+        }
+    }
+}
+
+/// Clean section heading with optional trailing metadata or button.
 public struct LuminaSectionHeader<Trailing: View>: View {
     @Environment(ThemeManager.self) private var theme
 
@@ -295,7 +310,7 @@ public enum Haptics {
 
     public static func detent() {
         let generator = UIImpactFeedbackGenerator(style: .rigid)
-        generator.impactOccurred(intensity: 0.9)
+        generator.impactOccurred(intensity: 0.85)
     }
 
     public static func selection() {

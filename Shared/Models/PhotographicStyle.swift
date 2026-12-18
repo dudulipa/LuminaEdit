@@ -62,12 +62,77 @@ public enum PhotographicStyleID: String, Codable, CaseIterable, Identifiable, Se
         allCases.filter { $0.category == .undertone }
     }
 
+    public static var nonStandardUndertones: [PhotographicStyleID] {
+        undertones.filter { $0 != .standard }
+    }
+
     public static var moods: [PhotographicStyleID] {
         allCases.filter { $0.category == .mood }
     }
 
+    /// Apple Photos carousel layout order: Undertones | Standard | Moods.
+    public static var carouselOrder: [PhotographicStyleID] {
+        nonStandardUndertones + [.standard] + moods
+    }
+
     public var profile: PhotographicStyleProfile {
         PhotographicStyleProfile.profile(for: self)
+    }
+}
+
+/// Pure Foundation geometry & proximity lens math for the interactive 2D Dot Matrix Pad.
+public struct StylePad2DCoordinates: Equatable, Sendable {
+    public let color: Double       // -1.0 ... +1.0 (X axis)
+    public let tone: Double        // -1.0 ... +1.0 (Y axis)
+    public let snappedToCenter: Bool
+
+    public init(color: Double, tone: Double, snappedToCenter: Bool) {
+        self.color = color
+        self.tone = tone
+        self.snappedToCenter = snappedToCenter
+    }
+}
+
+public enum StylePad2DMath {
+    /// Converts a drag position inside a pad of `(width, height)` into clamped `(color, tone)` in `-1...1`
+    /// with an optional magnetic center detent around `(0, 0)`.
+    public static func coordinates(
+        x: Double,
+        y: Double,
+        width: Double,
+        height: Double,
+        detentRadius: Double = 0.08
+    ) -> StylePad2DCoordinates {
+        guard width.isFinite, height.isFinite, width > 0, height > 0 else {
+            return StylePad2DCoordinates(color: 0.0, tone: 0.0, snappedToCenter: true)
+        }
+        let safeX = x.isFinite ? x : width * 0.5
+        let safeY = y.isFinite ? y : height * 0.5
+        let rawColor = min(max((safeX / width) * 2.0 - 1.0, -1.0), 1.0)
+        let rawTone = min(max(1.0 - (safeY / height) * 2.0, -1.0), 1.0)
+
+        if hypot(rawColor, rawTone) < detentRadius {
+            return StylePad2DCoordinates(color: 0.0, tone: 0.0, snappedToCenter: true)
+        }
+        return StylePad2DCoordinates(color: rawColor, tone: rawTone, snappedToCenter: false)
+    }
+
+    /// Maps `(color, tone)` in `-1...1` to normalized `(nx, ny)` in `0...1` (UI top-left origin).
+    public static func normalizedPoint(color: Double, tone: Double) -> (nx: Double, ny: Double) {
+        let clampedColor = min(max(color.isFinite ? color : 0.0, -1.0), 1.0)
+        let clampedTone = min(max(tone.isFinite ? tone : 0.0, -1.0), 1.0)
+        return ((clampedColor + 1.0) * 0.5, (1.0 - clampedTone) * 0.5)
+    }
+
+    /// Smooth raised-cosine / Gaussian proximity falloff in `0...1` driving the Dot Matrix lens wave.
+    public static func lensInfluence(distance: Double, radius: Double) -> Double {
+        guard distance.isFinite, radius.isFinite, radius > 0 else { return 0.0 }
+        let d = max(distance, 0.0)
+        guard d < radius else { return 0.0 }
+        let t = d / radius
+        let cosine = 0.5 * (1.0 + cos(.pi * t))
+        let gaussian = exp(-2.4 * t * t)
+        return min(max(cosine * 0.55 + gaussian * 0.45, 0.0), 1.0)
     }
 }
 

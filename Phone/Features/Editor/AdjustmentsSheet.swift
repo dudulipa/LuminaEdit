@@ -17,7 +17,7 @@ private enum AdjustmentGroup: String, CaseIterable, Identifiable {
     }
 }
 
-/// One-handed precision adjustment tray organized across Light, Color, and Detail.
+/// Compact one-handed precision adjustment tray organized across Light, Color, and Detail/Texture.
 public struct AdjustmentsSheet: View {
     @Environment(ThemeManager.self) private var theme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -26,6 +26,7 @@ public struct AdjustmentsSheet: View {
     let onCommit: () -> Void
 
     @State private var activeGroup: AdjustmentGroup = .light
+    @Namespace private var groupNamespace
 
     public init(recipe: Binding<EditRecipe>, onCommit: @escaping () -> Void) {
         self._recipe = recipe
@@ -51,6 +52,7 @@ public struct AdjustmentsSheet: View {
             return recipe.sharpness > eps
                 || abs(recipe.vignette) > eps
                 || recipe.grainAmount > eps
+                || recipe.textureMode != .none
         }
     }
 
@@ -58,21 +60,21 @@ public struct AdjustmentsSheet: View {
         let palette = theme.palette
         let metrics = theme.metrics
 
-        VStack(spacing: metrics.spacingSM) {
-            // Sub-category capsule bar
-            HStack(spacing: metrics.spacingXS) {
+        VStack(spacing: 10) {
+            // Compact Liquid Glass segmented sub-category bar
+            HStack(spacing: 4) {
                 ForEach(AdjustmentGroup.allCases) { group in
                     let isSelected = (activeGroup == group)
                     Button {
                         Haptics.selection()
-                        withAnimation(.snappy(duration: 0.20)) {
+                        withAnimation(.spring(response: 0.26, dampingFraction: 0.84)) {
                             activeGroup = group
                         }
                     } label: {
                         HStack(spacing: 5) {
                             if !dynamicTypeSize.isAccessibilitySize {
                                 Image(systemName: group.iconName)
-                                    .font(theme.typography.captionEmphasized)
+                                    .font(.system(size: 11.5, weight: .semibold))
                             }
                             Text(group.rawValue)
                                 .font(theme.typography.captionEmphasized)
@@ -81,22 +83,26 @@ public struct AdjustmentsSheet: View {
                             if groupHasEdits(group) {
                                 Circle()
                                     .fill(palette.accent)
-                                    .frame(width: 5, height: 5)
+                                    .frame(width: 4.5, height: 4.5)
                             }
                         }
                         .foregroundStyle(isSelected ? palette.textPrimary : palette.textSecondary)
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
-                        .background(
-                            Capsule().fill(isSelected ? palette.accentSoft : palette.surfaceElevated)
-                        )
-                        .overlay(
-                            Capsule().strokeBorder(isSelected ? palette.accent.opacity(0.35) : palette.hairline, lineWidth: metrics.hairline)
-                        )
+                        .frame(height: 32)
+                        .background {
+                            if isSelected {
+                                Capsule()
+                                    .fill(palette.glassSelectionFill)
+                                    .matchedGeometryEffect(id: "adjGroupPill", in: groupNamespace)
+                            }
+                        }
+                        .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
                 }
             }
+            .padding(3)
+            .luminaGlassCapsule(interactive: true)
 
             // Scrollable precision sliders
             ScrollView(.vertical, showsIndicators: false) {
@@ -198,6 +204,44 @@ public struct AdjustmentsSheet: View {
                             defaultValue: 0.35,
                             onCommit: onCommit
                         )
+
+                        // Clean Texture Mode selector (Smart Grain companion)
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Textura Analógica")
+                                .font(theme.typography.label)
+                                .foregroundStyle(recipe.textureMode != .none ? palette.textPrimary : palette.textSecondary)
+
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 6) {
+                                    ForEach(TextureMode.allCases) { mode in
+                                        let selected = (recipe.textureMode == mode)
+                                        Button {
+                                            Haptics.selection()
+                                            recipe.textureMode = mode
+                                            recipe.grainSize = mode.recommendedGrainSize
+                                            onCommit()
+                                        } label: {
+                                            Text(mode.displayName)
+                                                .font(theme.typography.captionEmphasized)
+                                                .foregroundStyle(selected ? palette.textPrimary : palette.textSecondary)
+                                                .padding(.horizontal, 11)
+                                                .padding(.vertical, 6)
+                                                .background(
+                                                    Capsule().fill(selected ? palette.glassSelectionFill : palette.surfaceElevated)
+                                                )
+                                                .overlay(
+                                                    Capsule().strokeBorder(
+                                                        selected ? palette.accent : palette.hairline,
+                                                        lineWidth: selected ? 1.0 : metrics.hairline
+                                                    )
+                                                )
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                            }
+                        }
+                        .padding(.top, 2)
                     }
                 }
                 .padding(.vertical, 2)

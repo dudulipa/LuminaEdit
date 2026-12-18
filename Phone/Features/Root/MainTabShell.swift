@@ -6,16 +6,23 @@ public struct EditorLaunchRequest: Identifiable, Equatable {
     public let id = UUID()
     public let project: ProjectDocument
     public let initialTool: EditorToolTab
+    public let openStylePadImmediately: Bool
     public let openExportImmediately: Bool
 
-    public init(project: ProjectDocument, initialTool: EditorToolTab = .adjustments, openExportImmediately: Bool = false) {
+    public init(
+        project: ProjectDocument,
+        initialTool: EditorToolTab = .styles,
+        openStylePadImmediately: Bool = false,
+        openExportImmediately: Bool = false
+    ) {
         self.project = project
         self.initialTool = initialTool
+        self.openStylePadImmediately = openStylePadImmediately
         self.openExportImmediately = openExportImmediately
     }
 }
 
-/// Root navigation shell featuring the one-handed floating iOS 26 Liquid Glass dock.
+/// Root navigation shell featuring a clean, translucent native iOS 26 Liquid Glass floating dock.
 public struct MainTabShell: View {
     @Environment(ThemeManager.self) private var theme
     @Environment(PhotoLibraryService.self) private var photoService
@@ -41,7 +48,7 @@ public struct MainTabShell: View {
         ZStack(alignment: .bottom) {
             palette.canvas.ignoresSafeArea()
 
-            // Active primary studio view
+            // Active primary view
             Group {
                 switch selectedTab {
                 case .home:
@@ -59,14 +66,14 @@ public struct MainTabShell: View {
                 case .device:
                     DeviceGalleryView(
                         onOpenProject: { project in
-                            activeEditorRequest = EditorLaunchRequest(project: project, initialTool: .adjustments)
+                            activeEditorRequest = EditorLaunchRequest(project: project, initialTool: .styles)
                         }
                     )
 
                 case .edits:
                     EditsLibraryView(
                         onOpenProject: { project in
-                            activeEditorRequest = EditorLaunchRequest(project: project, initialTool: .adjustments)
+                            activeEditorRequest = EditorLaunchRequest(project: project, initialTool: .styles)
                         },
                         onSwitchToDevice: {
                             withAnimation(.snappy(duration: 0.28)) {
@@ -78,13 +85,13 @@ public struct MainTabShell: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            // Subtle bottom fade so scrolling content glides cleanly beneath the floating glass dock
+            // Subtle bottom fade so scrolling content glides cleanly beneath the floating Liquid Glass dock
             LinearGradient(
-                colors: [palette.canvas.opacity(0), palette.canvas.opacity(0.88)],
+                colors: [palette.canvas.opacity(0), palette.canvas.opacity(0.84)],
                 startPoint: .top,
                 endPoint: .bottom
             )
-            .frame(height: 112)
+            .frame(height: 104)
             .allowsHitTesting(false)
             .ignoresSafeArea(edges: .bottom)
 
@@ -96,6 +103,7 @@ public struct MainTabShell: View {
             EditorView(
                 project: request.project,
                 initialTool: request.initialTool,
+                openStylePadOnAppear: request.openStylePadImmediately,
                 openExportOnAppear: request.openExportImmediately,
                 onDismiss: {
                     activeEditorRequest = nil
@@ -111,7 +119,7 @@ public struct MainTabShell: View {
             Task {
                 if let data = try? await newItem.loadTransferable(type: Data.self),
                    let doc = repository.importPickedImageData(data, suggestedTitle: "Foto da Fototeca") {
-                    activeEditorRequest = EditorLaunchRequest(project: doc, initialTool: .adjustments)
+                    activeEditorRequest = EditorLaunchRequest(project: doc, initialTool: .styles)
                 }
                 quickPickerItem = nil
             }
@@ -124,16 +132,18 @@ public struct MainTabShell: View {
                     source: .mockAsset(id: "alpine_dusk")
                 )
                 let tool: EditorToolTab
+                var showStylePad = false
                 var showExport = false
                 switch launchConfig.mockScenario {
+                case .stylesCarousel:
+                    tool = .styles
                 case .stylesPad:
                     tool = .styles
-                case .presets:
-                    tool = .presets
+                    showStylePad = true
                 case .crop:
                     tool = .crop
                 case .export:
-                    tool = .adjustments
+                    tool = .styles
                     showExport = true
                 case .adjustments, .none:
                     tool = .adjustments
@@ -141,6 +151,7 @@ public struct MainTabShell: View {
                 activeEditorRequest = EditorLaunchRequest(
                     project: seedProject,
                     initialTool: tool,
+                    openStylePadImmediately: showStylePad,
                     openExportImmediately: showExport
                 )
             }
@@ -154,7 +165,7 @@ public struct MainTabShell: View {
 
         return LuminaGlassGroup(spacing: metrics.spacingSM) {
             HStack(spacing: metrics.spacingSM) {
-                // Main 3-destination Liquid Glass Capsule
+                // Main 3-destination pure Liquid Glass Capsule (zero opaque brown fills)
                 HStack(spacing: 4) {
                     ForEach(RootTab.allCases) { tab in
                         let isSelected = (selectedTab == tab)
@@ -166,12 +177,13 @@ public struct MainTabShell: View {
                         } label: {
                             HStack(spacing: 6) {
                                 Image(systemName: tab.iconName)
-                                    .font(typography.label)
+                                    .font(.system(size: 14, weight: isSelected ? .semibold : .medium))
                                     .symbolVariant(isSelected ? .fill : .none)
 
                                 if !dynamicTypeSize.isAccessibilitySize {
                                     Text(tab.title)
                                         .font(typography.label)
+                                        .fontWeight(isSelected ? .semibold : .medium)
                                         .lineLimit(1)
                                         .minimumScaleFactor(0.8)
                                 }
@@ -183,11 +195,7 @@ public struct MainTabShell: View {
                             .background {
                                 if isSelected {
                                     Capsule()
-                                        .fill(palette.accentSoft)
-                                        .overlay(
-                                            Capsule()
-                                                .strokeBorder(palette.accent.opacity(0.32), lineWidth: metrics.hairline)
-                                        )
+                                        .fill(palette.glassSelectionFill)
                                         .matchedGeometryEffect(id: "dockSelection", in: dockNamespace)
                                 }
                             }
@@ -202,14 +210,14 @@ public struct MainTabShell: View {
                 .frame(height: metrics.dockHeight)
                 .luminaGlassCapsule(interactive: true)
 
-                // Detached Liquid Glass quick-import orb (native iOS 26 separated action pattern)
+                // Detached pure Liquid Glass quick-import orb
                 PhotosPicker(selection: $quickPickerItem, matching: .images, photoLibrary: .shared()) {
                     Image(systemName: "plus")
-                        .font(typography.sectionTitle)
-                        .foregroundStyle(palette.accent)
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(palette.textPrimary)
                         .frame(width: metrics.dockHeight, height: metrics.dockHeight)
                         .contentShape(Circle())
-                        .luminaGlass(in: Circle(), interactive: true, tint: palette.accentSoft)
+                        .luminaGlass(in: Circle(), interactive: true)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Abrir foto da fototeca")

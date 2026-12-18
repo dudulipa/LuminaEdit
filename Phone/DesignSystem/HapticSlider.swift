@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Precision darkroom slider with tactile zero detent, tick marks, tabular readout, and double-tap reset.
+/// Sleek tactile precision slider with subtle ticks, zero detent, SF Pro tabular readout, and double-tap reset.
 public struct HapticSlider: View {
     @Environment(ThemeManager.self) private var theme
 
@@ -59,18 +59,18 @@ public struct HapticSlider: View {
         let palette = theme.palette
         let metrics = theme.metrics
 
-        VStack(alignment: .leading, spacing: metrics.spacingXS) {
+        VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: metrics.spacingXS) {
                 HStack(spacing: 6) {
                     Text(title)
                         .font(theme.typography.label)
-                        .foregroundStyle(isDragging ? palette.textPrimary : palette.textSecondary)
+                        .foregroundStyle(isDragging || isModified ? palette.textPrimary : palette.textSecondary)
                         .lineLimit(1)
 
                     if isModified {
                         Circle()
                             .fill(palette.accent)
-                            .frame(width: 5, height: 5)
+                            .frame(width: 4.5, height: 4.5)
                             .transition(.scale.combined(with: .opacity))
                     }
                 }
@@ -86,7 +86,7 @@ public struct HapticSlider: View {
 
             GeometryReader { geo in
                 let width = max(geo.size.width, 1)
-                let thumbSize: CGFloat = isDragging ? 22 : 18
+                let thumbSize: CGFloat = isDragging ? 20 : 16
                 let usableWidth = max(width - thumbSize, 1)
                 let currentFraction = normalized(value)
                 let defaultFraction = normalized(defaultValue)
@@ -94,13 +94,13 @@ public struct HapticSlider: View {
                 let originX = thumbSize / 2 + defaultFraction * usableWidth
 
                 ZStack(alignment: .leading) {
-                    // Subtle optical tick marks
+                    // Subtle precision tick marks
                     HStack(spacing: 0) {
                         ForEach(0..<25, id: \.self) { index in
                             let isMajor = index % 6 == 0
-                            Rectangle()
+                            Capsule()
                                 .fill(isMajor ? palette.hairlineStrong : palette.hairline)
-                                .frame(width: 1, height: isMajor ? 8 : 4)
+                                .frame(width: 1, height: isMajor ? 7 : 3.5)
                             if index < 24 {
                                 Spacer(minLength: 0)
                             }
@@ -108,37 +108,37 @@ public struct HapticSlider: View {
                     }
                     .padding(.horizontal, thumbSize / 2)
 
-                    // Base track
+                    // Thin base rail
                     Capsule()
                         .fill(palette.surfaceSubtle)
-                        .frame(height: 3)
+                        .frame(height: 2.5)
                         .padding(.horizontal, thumbSize / 2)
 
-                    // Active fill from defaultValue to current value
+                    // Active highlight segment from zero/default to thumb
                     let fillMin = min(originX, thumbX)
                     let fillWidth = max(abs(thumbX - originX), 2)
                     Capsule()
                         .fill(palette.accent)
-                        .frame(width: fillWidth, height: 3.5)
+                        .frame(width: fillWidth, height: 2.8)
                         .offset(x: fillMin)
 
-                    // Center / default detent indicator
+                    // Center zero detent tick
                     if range.lowerBound < defaultValue && defaultValue < range.upperBound {
                         Capsule()
                             .fill(isModified ? palette.textSecondary : palette.textTertiary)
-                            .frame(width: 2, height: 10)
+                            .frame(width: 1.5, height: 10)
                             .position(x: originX, y: geo.size.height / 2)
                     }
 
-                    // Machined optical thumb
+                    // Clean tactile thumb
                     Circle()
-                        .fill(palette.surface)
+                        .fill(Color.white)
                         .frame(width: thumbSize, height: thumbSize)
                         .overlay(
                             Circle()
-                                .strokeBorder(isDragging || isModified ? palette.accent : palette.textSecondary, lineWidth: isDragging ? 2.5 : 1.75)
+                                .strokeBorder(isDragging || isModified ? palette.accent : palette.hairlineStrong, lineWidth: isDragging ? 2.0 : 1.0)
                         )
-                        .shadow(color: Color.black.opacity(0.22), radius: isDragging ? 6 : 3, y: 1)
+                        .shadow(color: Color.black.opacity(0.24), radius: isDragging ? 6 : 3, y: 1)
                         .position(x: thumbX, y: geo.size.height / 2)
                         .animation(.interactiveSpring(response: 0.18, dampingFraction: 0.78), value: isDragging)
                 }
@@ -155,7 +155,6 @@ public struct HapticSlider: View {
                             let span = range.upperBound - range.lowerBound
                             var nextValue = range.lowerBound + clampedFraction * span
 
-                            // Magnetic detent near defaultValue (e.g. 0.0)
                             let detentThreshold = span * 0.022
                             if abs(nextValue - defaultValue) <= detentThreshold {
                                 nextValue = defaultValue
@@ -188,9 +187,9 @@ public struct HapticSlider: View {
                     }
                 }
             }
-            .frame(height: 30)
+            .frame(height: 28)
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, 1)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(title)
         .accessibilityValue(formattedValue)
