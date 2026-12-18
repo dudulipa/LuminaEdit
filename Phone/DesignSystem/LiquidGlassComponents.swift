@@ -227,7 +227,7 @@ public struct LuminaTelemetryBadge: View {
             .foregroundStyle(
                 emphasized
                     ? palette.accent
-                    : (overPhoto ? palette.textOnPhoto : palette.textSecondary)
+                    : (overPhoto ? palette.textPrimary : palette.textSecondary)
             )
             .padding(.horizontal, 9)
             .padding(.vertical, 4)

@@ -140,6 +140,8 @@ public final class ImagePipeline: @unchecked Sendable {
             } else {
                 image = applyFallbackPostStage(to: image, bounds: canonicalBounds, recipe: recipe)
             }
+        } else if !includeMetalPost && needsMetalPostPass(recipe: recipe) {
+            image = applyFallbackPostStage(to: image, bounds: canonicalBounds, recipe: recipe)
         }
 
         // 7. Final finite extent enforcement & origin normalization
@@ -227,7 +229,7 @@ public final class ImagePipeline: @unchecked Sendable {
                         source: tinyProxy,
                         recipe: styleRecipe,
                         applyGeometry: true,
-                        includeMetalPost: true,
+                        includeMetalPost: false,
                         seed: 2.0
                     )
                     let rect = processed.extent

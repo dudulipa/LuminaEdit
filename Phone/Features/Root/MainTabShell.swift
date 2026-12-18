@@ -124,7 +124,7 @@ public struct MainTabShell: View {
                 quickPickerItem = nil
             }
         }
-        .task {
+        .onAppear {
             if !didApplyInitialEditorLaunch && launchConfig.openEditorOnLaunch {
                 didApplyInitialEditorLaunch = true
                 let seedProject = repository.projects.first ?? repository.openOrCreateProject(

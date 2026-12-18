@@ -210,7 +210,7 @@ public struct HomeView: View {
                     .font(typography.label)
                     .lineLimit(1)
             }
-            .foregroundStyle(palette.textOnPhoto)
+            .foregroundStyle(palette.textPrimary)
             .padding(.horizontal, metrics.spacingMD)
             .frame(minHeight: metrics.touchTarget)
             .contentShape(Capsule())

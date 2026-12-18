@@ -131,6 +131,7 @@ public struct EditorView: View {
             }
 
             if openExportOnAppear {
+                try? await Task.sleep(for: .milliseconds(700))
                 showExportSheet = true
             }
         }

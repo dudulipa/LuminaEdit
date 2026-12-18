@@ -47,6 +47,7 @@ public struct StylesPad2DView: View {
         self._recipe = recipe
         self._isCustomizingPad = isCustomizingPad
         self.onCommit = onCommit
+        self._centeredStyleID = State(initialValue: recipe.wrappedValue.styleID)
     }
 
     /// Vibrant accent swatch sampled from the active style's luminous upper-right palette vertex.
@@ -103,7 +104,7 @@ public struct StylesPad2DView: View {
                 }
             }
         }
-        .task(id: sourceCacheKey) {
+        .task(id: "\(sourceCacheKey)_\(sourceImage != nil)") {
             await loadLiveThumbnails()
         }
     }
@@ -641,7 +642,7 @@ public struct StylesPad2DView: View {
     }
 
     private func loadLiveThumbnails() async {
-        let ci = sourceImage ?? MockDataSource.shared.ciImage(for: "alpine_dusk")
+        guard let ci = sourceImage else { return }
         let rendered = await ImagePipeline.shared.renderStyleThumbnailsAsync(
             source: ci,
             baseRecipe: recipe,

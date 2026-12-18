@@ -266,7 +266,7 @@ jobs:
                 -appTheme "$theme"
             fi
 
-            sleep 5
+            sleep 8
             xcrun simctl io "$SIM_UDID" screenshot "screenshots/${file}.png"
             echo "Captured screenshots/${file}.png"
           }
