@@ -81,11 +81,7 @@ public final class ProjectRepository {
 
         var recipe = EditRecipe.neutral
         if let style = initialStyle {
-            let profile = style.profile
-            recipe.styleID = style
-            recipe.styleTone = profile.defaultTone
-            recipe.styleColor = profile.defaultColor
-            recipe.stylePalette = profile.defaultPalette
+            recipe.applyStyle(style)
         }
 
         let doc = ProjectDocument(

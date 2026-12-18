@@ -266,13 +266,15 @@ jobs:
                 -appTheme "$theme"
             fi
 
-            sleep 8
+            sleep 9
             xcrun simctl io "$SIM_UDID" screenshot "screenshots/${file}.png"
             echo "Captured screenshots/${file}.png"
           }
 
-          # Standard Dynamic Type (large)
+          # Standard Dynamic Type (large) + warm-up launch so first screenshot never catches cold-boot splash
           xcrun simctl ui "$SIM_UDID" content_size large
+          xcrun simctl launch --terminate-running-process "$SIM_UDID" "$BUNDLE_ID" -useMockData -initialTab home -appTheme darkGray || true
+          sleep 6
 
           # Home across all 3 calibrated themes
           capture "01_home_light" "light" "home" "light"
@@ -283,19 +285,21 @@ jobs:
           capture "04_device_darkGray" "dark" "device" "darkGray"
           capture "05_edits_darkGray" "dark" "edits" "darkGray"
 
-          # Editor Scenarios (Styles Carousel, Styles 2D Dot Matrix Pad, Adjustments, Crop, Simplified Export)
+          # Editor Scenarios (Styles Carousel, Styles Palette Pad, Styles Texture, Adjustments, Crop, Simplified Export)
           capture "06_editor_styles_carousel_darkGray" "dark" "editor" "darkGray" "stylesCarousel"
           capture "07_editor_styles_carousel_light" "light" "editor" "light" "stylesCarousel"
-          capture "08_editor_styles_pad_darkGray" "dark" "editor" "darkGray" "stylesPad"
-          capture "09_editor_styles_pad_light" "light" "editor" "light" "stylesPad"
-          capture "10_editor_adjustments_darkGray" "dark" "editor" "darkGray" "adjustments"
-          capture "11_editor_crop_megaDark" "dark" "editor" "megaDark" "crop"
-          capture "12_editor_export_darkGray" "dark" "editor" "darkGray" "export"
+          capture "08_editor_styles_palette_darkGray" "dark" "editor" "darkGray" "stylesPalette"
+          capture "09_editor_styles_palette_light" "light" "editor" "light" "stylesPalette"
+          capture "10_editor_styles_texture_darkGray" "dark" "editor" "darkGray" "stylesTexture"
+          capture "11_editor_styles_texture_light" "light" "editor" "light" "stylesTexture"
+          capture "12_editor_adjustments_darkGray" "dark" "editor" "darkGray" "adjustments"
+          capture "13_editor_crop_megaDark" "dark" "editor" "megaDark" "crop"
+          capture "14_editor_export_darkGray" "dark" "editor" "darkGray" "export"
 
           # Accessibility Dynamic Type (UICTContentSizeCategoryAccessibilityL)
           xcrun simctl ui "$SIM_UDID" content_size accessibility-large
-          capture "13_a11y_home_darkGray" "dark" "home" "darkGray"
-          capture "14_a11y_editor_adjustments_darkGray" "dark" "editor" "darkGray" "adjustments"
+          capture "15_a11y_home_darkGray" "dark" "home" "darkGray"
+          capture "16_a11y_editor_adjustments_darkGray" "dark" "editor" "darkGray" "adjustments"
 
           ls -lh screenshots/
 

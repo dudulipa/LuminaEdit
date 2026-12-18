@@ -51,7 +51,8 @@ public enum EditorToolTab: String, CaseIterable, Identifiable, Sendable {
 
 public enum MockEditorScenario: String, Sendable {
     case stylesCarousel
-    case stylesPad
+    case stylesPalette
+    case stylesTexture
     case adjustments
     case crop
     case export
@@ -86,7 +87,8 @@ public struct LaunchConfiguration: Sendable {
         let scenario: MockEditorScenario?
         switch value(after: "-mockScenario")?.lowercased() {
         case "stylescarousel", "styles": scenario = .stylesCarousel
-        case "stylespad", "pad": scenario = .stylesPad
+        case "stylespalette", "stylespad", "palette", "pad": scenario = .stylesPalette
+        case "stylestexture", "texture": scenario = .stylesTexture
         case "adjustments": scenario = .adjustments
         case "crop": scenario = .crop
         case "export": scenario = .export

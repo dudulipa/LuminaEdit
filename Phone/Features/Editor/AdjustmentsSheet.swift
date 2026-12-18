@@ -52,7 +52,8 @@ public struct AdjustmentsSheet: View {
             return recipe.sharpness > eps
                 || abs(recipe.vignette) > eps
                 || recipe.grainAmount > eps
-                || recipe.textureMode != .none
+                || recipe.isGrainEnabled
+                || recipe.textureMode != .standard
         }
     }
 
@@ -205,20 +206,19 @@ public struct AdjustmentsSheet: View {
                             onCommit: onCommit
                         )
 
-                        // Clean Texture Mode selector (Smart Grain companion)
+                        // Clean Texture Mode quick selector synced with Photographic Styles 3 Texture
                         VStack(alignment: .leading, spacing: 6) {
-                            Text("Textura Analógica")
+                            Text("Textura Óptica")
                                 .font(theme.typography.label)
-                                .foregroundStyle(recipe.textureMode != .none ? palette.textPrimary : palette.textSecondary)
+                                .foregroundStyle(recipe.textureMode != .standard ? palette.textPrimary : palette.textSecondary)
 
                             ScrollView(.horizontal, showsIndicators: false) {
                                 HStack(spacing: 6) {
-                                    ForEach(TextureMode.allCases) { mode in
+                                    ForEach(PhotoTextureMode.allCases) { mode in
                                         let selected = (recipe.textureMode == mode)
                                         Button {
                                             Haptics.selection()
-                                            recipe.textureMode = mode
-                                            recipe.grainSize = mode.recommendedGrainSize
+                                            recipe.applyTextureMode(mode)
                                             onCommit()
                                         } label: {
                                             Text(mode.displayName)

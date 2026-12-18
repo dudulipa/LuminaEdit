@@ -18,7 +18,7 @@ public struct HomeView: View {
     @State private var recentThumbnails: [UUID: UIImage] = [:]
 
     private let featuredStyles: [PhotographicStyleID] = [
-        .amber, .cinema, .gold, .roseGold, .dramatic, .quiet, .starkBW, .ethereal
+        .gold, .dramatic, .amber, .roseGold, .luminous, .quiet, .starkBW, .ethereal
     ]
 
     private var heroProject: ProjectDocument? {
@@ -145,8 +145,9 @@ public struct HomeView: View {
                         LuminaTelemetryBadge("RAW · P3", overPhoto: true)
                     }
                     Spacer()
-                    if let style = heroProject?.recipe.styleID, style != .standard {
-                        LuminaTelemetryBadge(style.profile.shortName.uppercased(), overPhoto: true)
+                    if let hero = heroProject,
+                       hero.recipe.styleID != .standard || hero.recipe.textureMode != .standard || hero.recipe.isGrainEnabled {
+                        LuminaTelemetryBadge(hero.recipe.combinedStyleBadgeLabel, overPhoto: true)
                     }
                 }
                 Spacer()
@@ -382,11 +383,7 @@ public struct HomeView: View {
 
     private func openWithStyle(_ style: PhotographicStyleID) {
         if var existing = heroProject {
-            let profile = style.profile
-            existing.recipe.styleID = style
-            existing.recipe.styleTone = profile.defaultTone
-            existing.recipe.styleColor = profile.defaultColor
-            existing.recipe.stylePalette = profile.defaultPalette
+            existing.recipe.applyStyle(style)
             onOpenProject(existing, .styles)
         } else {
             let doc = repository.openOrCreateProject(
@@ -413,17 +410,13 @@ public struct HomeView: View {
         let styleSeedCI = MockDataSource.shared.ciImage(for: "studio_amber")
         var renderedStyles: [PhotographicStyleID: UIImage] = [:]
         for style in featuredStyles {
-            let p = style.profile
             var recipe = EditRecipe.neutral
-            recipe.styleID = style
-            recipe.styleTone = p.defaultTone
-            recipe.styleColor = p.defaultColor
-            recipe.stylePalette = p.defaultPalette
+            recipe.applyStyle(style)
             if let img = ImagePipeline.shared.renderUIImage(
                 source: styleSeedCI,
                 recipe: recipe,
                 maxDimension: 260,
-                cacheKey: "home_style_\(style.rawValue)"
+                cacheKey: "home_style3_\(style.rawValue)"
             ) {
                 renderedStyles[style] = img
             }

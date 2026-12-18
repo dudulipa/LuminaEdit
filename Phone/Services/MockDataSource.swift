@@ -93,7 +93,7 @@ public final class MockDataSource: @unchecked Sendable {
         let now = Date(timeIntervalSince1970: 1_765_900_000)
         return [
             ProjectDocument(
-                id: UUID(uuidString: "B2000001-0000-4000-8000-000000000001")!,
+                id: UUID(uuidString: "B2000001-0000-4000-8000-000000000001") ?? UUID(),
                 title: "Cordilheira ao Poente",
                 source: .mockAsset(id: "alpine_dusk"),
                 recipe: EditRecipe(
@@ -105,13 +105,15 @@ public final class MockDataSource: @unchecked Sendable {
                     vibrance: 0.16,
                     sharpness: 0.18,
                     vignette: -0.18,
-                    textureMode: .fineFilm,
                     grainAmount: 0.20,
                     grainSize: 0.34,
-                    styleID: .cinema,
-                    styleTone: -0.18,
-                    styleColor: 0.14,
-                    stylePalette: 0.72
+                    styleID: .dramatic,
+                    styleTone: -18,
+                    styleColor: 14,
+                    stylePalette: 74,
+                    textureMode: .film,
+                    textureIntensity: 65,
+                    isGrainEnabled: true
                 ),
                 pixelWidth: 4032,
                 pixelHeight: 5040,
@@ -120,7 +122,7 @@ public final class MockDataSource: @unchecked Sendable {
                 isFavorite: true
             ),
             ProjectDocument(
-                id: UUID(uuidString: "B2000001-0000-4000-8000-000000000002")!,
+                id: UUID(uuidString: "B2000001-0000-4000-8000-000000000002") ?? UUID(),
                 title: "Dunas de Ocre",
                 source: .mockAsset(id: "desert_dunes"),
                 recipe: EditRecipe(
@@ -132,13 +134,15 @@ public final class MockDataSource: @unchecked Sendable {
                     tint: 0.04,
                     sharpness: 0.22,
                     vignette: -0.14,
-                    textureMode: .organicPaper,
                     grainAmount: 0.16,
                     grainSize: 0.40,
                     styleID: .amber,
-                    styleTone: -0.06,
-                    styleColor: 0.24,
-                    stylePalette: 0.70,
+                    styleTone: -6,
+                    styleColor: 24,
+                    stylePalette: 70,
+                    textureMode: .standard,
+                    textureIntensity: 0,
+                    isGrainEnabled: true,
                     aspectRatio: .fourByFive
                 ),
                 pixelWidth: 4032,
@@ -148,7 +152,7 @@ public final class MockDataSource: @unchecked Sendable {
                 isFavorite: true
             ),
             ProjectDocument(
-                id: UUID(uuidString: "B2000001-0000-4000-8000-000000000003")!,
+                id: UUID(uuidString: "B2000001-0000-4000-8000-000000000003") ?? UUID(),
                 title: "Concreto & Luz Oblíqua",
                 source: .mockAsset(id: "monolith_shadow"),
                 recipe: EditRecipe(
@@ -161,13 +165,15 @@ public final class MockDataSource: @unchecked Sendable {
                     saturation: -1.0,
                     sharpness: 0.30,
                     vignette: -0.24,
-                    textureMode: .silverHalide,
                     grainAmount: 0.38,
                     grainSize: 0.58,
                     styleID: .starkBW,
-                    styleTone: -0.28,
-                    styleColor: 0.0,
-                    stylePalette: 0.85
+                    styleTone: -26,
+                    styleColor: 0,
+                    stylePalette: 85,
+                    textureMode: .film,
+                    textureIntensity: 55,
+                    isGrainEnabled: true
                 ),
                 pixelWidth: 4032,
                 pixelHeight: 5040,
@@ -187,13 +193,15 @@ public final class MockDataSource: @unchecked Sendable {
                     temperature: 0.12,
                     tint: 0.08,
                     vibrance: 0.10,
-                    textureMode: .softGlow,
-                    grainAmount: 0.14,
+                    grainAmount: 0.0,
                     grainSize: 0.30,
                     styleID: .roseGold,
-                    styleTone: 0.12,
-                    styleColor: 0.14,
-                    stylePalette: 0.64
+                    styleTone: 12,
+                    styleColor: 14,
+                    stylePalette: 64,
+                    textureMode: .glow,
+                    textureIntensity: 52,
+                    isGrainEnabled: false
                 ),
                 pixelWidth: 4032,
                 pixelHeight: 5040,

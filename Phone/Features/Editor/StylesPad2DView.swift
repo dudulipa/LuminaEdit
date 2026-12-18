@@ -2,11 +2,26 @@ import SwiftUI
 import CoreImage
 import LuminaEditShared
 
-/// Apple Photos iOS 26-inspired Photographic Styles workspace:
-/// - Default state: Live thumbnail carousel with magnetic center snap, `Undertones | Standard | Moods` dividers,
-///   edge fade mask, floating uppercase style pill + center indicator dot, and `PERSONALIZAR` capsule.
-/// - Customize state: Centered 176x176 2D Dot Matrix Pad (`11x11` Canvas) with Gaussian/cosine proximity lens
-///   expansion during drag, and a tactile `− |||||||| +` Palette bar that expands into a precision scrubbing ruler.
+public enum StyleCustomizeSection: String, CaseIterable, Identifiable, Sendable {
+    case palette
+    case texture
+
+    public var id: String { rawValue }
+
+    public var uppercaseTitle: String {
+        switch self {
+        case .palette: return "PALETA"
+        case .texture: return "TEXTURA"
+        }
+    }
+}
+
+/// Photographic Styles 3 (iPhone 18 Pro) workspace:
+/// - State A (Default): Live thumbnail carousel (`Subtons | Padrão | Atmosferas`) with combined label badge
+///   (`DRAMÁTICO + FILME`, `OURO + GRANULAÇÃO`), center dot, magnetic snap, edge fade, and `PERSONALIZAR`.
+/// - State B (`PERSONALIZAR`): Top bar (`<`, `ESTILOS` / live readout, Reset), `PALETA | TEXTURA` glass segmented
+///   control with stable height, 2D Dot Matrix Pad with proximity lens wave & monochrome X-axis lock,
+///   and 5-button Texture + independent Grain tray with precision scrubbing rulers.
 public struct StylesPad2DView: View {
     @Environment(ThemeManager.self) private var theme
 
@@ -14,13 +29,14 @@ public struct StylesPad2DView: View {
     let sourceCacheKey: String
     @Binding var recipe: EditRecipe
     @Binding var isCustomizingPad: Bool
+    @Binding var customizeSection: StyleCustomizeSection
     let onCommit: () -> Void
 
     @State private var styleThumbnails: [PhotographicStyleID: UIImage] = [:]
     @State private var centeredStyleID: PhotographicStyleID?
     @State private var isSynchronizingScroll = false
 
-    // 2D Dot Matrix Pad drag states
+    // 2D Dot Matrix Pad states
     @State private var isDraggingPad = false
     @State private var hitOriginDetent = false
 
@@ -29,7 +45,12 @@ public struct StylesPad2DView: View {
     @State private var paletteDragStartValue: Double?
     @State private var lastPaletteStep: Int?
 
-    @Namespace private var styleTransitionNS
+    // Texture intensity scrubbing ruler states
+    @State private var isScrubbingTexture = false
+    @State private var textureDragStartValue: Double?
+    @State private var lastTextureStep: Int?
+
+    @Namespace private var customizeTabNS
 
     private let carouselStyles = PhotographicStyleID.carouselOrder
     private let thumbSize: CGFloat = 58
@@ -40,38 +61,64 @@ public struct StylesPad2DView: View {
         sourceCacheKey: String,
         recipe: Binding<EditRecipe>,
         isCustomizingPad: Binding<Bool>,
+        customizeSection: Binding<StyleCustomizeSection>,
         onCommit: @escaping () -> Void
     ) {
         self.sourceImage = sourceImage
         self.sourceCacheKey = sourceCacheKey
         self._recipe = recipe
         self._isCustomizingPad = isCustomizingPad
+        self._customizeSection = customizeSection
         self.onCommit = onCommit
         self._centeredStyleID = State(initialValue: recipe.wrappedValue.styleID)
     }
 
-    /// Vibrant accent swatch sampled from the active style's luminous upper-right palette vertex.
-    private var styleHighlightColor: Color {
-        let profile = recipe.styleID.profile
-        if profile.isMonochrome {
-            return theme.palette.textPrimary
-        }
-        return profile.meshPalette[2].swiftUIColor
+    private var styleProfile: PhotographicStyleProfile {
+        recipe.styleID.profile
     }
 
-    private var hasCustomToneOrColor: Bool {
-        let profile = recipe.styleID.profile
-        return abs(recipe.styleTone - profile.defaultTone) > 0.015
-            || abs(recipe.styleColor - profile.defaultColor) > 0.015
+    /// Vibrant accent swatch sampled from the active style's luminous upper-right palette vertex.
+    private var styleHighlightColor: Color {
+        if styleProfile.isMonochrome {
+            return theme.palette.textPrimary
+        }
+        return styleProfile.padPalette[1].swiftUIColor
+    }
+
+    private var hasCustomizationToReset: Bool {
+        let p = styleProfile
+        return abs(recipe.styleTone - p.defaultTone) > 0.5
+            || (!p.isMonochrome && abs(recipe.styleColor - p.defaultColor) > 0.5)
+            || abs(recipe.stylePalette - p.defaultPaletteIntensity) > 0.5
+            || recipe.textureMode != .standard
+            || recipe.isGrainEnabled
+    }
+
+    private var customizeHeaderTitle: String {
+        if isDraggingPad {
+            let toneInt = Int(recipe.styleTone.rounded())
+            if styleProfile.isMonochrome {
+                return String(format: "TOM %+d", toneInt)
+            }
+            let colorInt = Int(recipe.styleColor.rounded())
+            return String(format: "TOM %+d · COR %+d", toneInt, colorInt)
+        }
+        if isScrubbingPalette {
+            return "PALETA \(Int(recipe.stylePalette.rounded()))"
+        }
+        if isScrubbingTexture {
+            return "\(recipe.textureMode.uppercaseLabel) \(Int(recipe.textureIntensity.rounded()))"
+        }
+        return "ESTILOS"
     }
 
     public var body: some View {
         ZStack {
             if isCustomizingPad {
-                dotMatrixPadWorkspace
+                customizeWorkspace
                     .transition(.asymmetric(
-                        insertion: .scale(scale: 0.92).combined(with: .opacity),
-                        removal: .scale(scale: 0.94).combined(with: .opacity)
+                        insertion: .scale(scale: 0.94).combined(with: .opacity),
+                        removal: .scale(scale: 0.96).combined(with: .opacity)
                     ))
             } else {
                 liveThumbnailCarouselWorkspace
@@ -109,18 +156,19 @@ public struct StylesPad2DView: View {
         }
     }
 
-    // MARK: - 3.1 Live Thumbnail Carousel (Default State)
+    // MARK: - State A: Live Thumbnail Carousel
 
     private var liveThumbnailCarouselWorkspace: some View {
         let palette = theme.palette
 
         return VStack(spacing: 12) {
-            // Floating uppercase style pill + 4x4pt center indicator dot
+            // Floating combined style+texture/grain badge + 4x4pt center indicator dot
             VStack(spacing: 6) {
-                Text(recipe.styleID.profile.displayName.uppercased())
+                Text(recipe.combinedStyleBadgeLabel)
                     .font(theme.typography.stylePill)
-                    .tracking(1.15)
+                    .tracking(1.1)
                     .foregroundStyle(palette.textPrimary)
+                    .lineLimit(1)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 6)
                     .luminaGlassCapsule(interactive: false)
@@ -200,8 +248,7 @@ public struct StylesPad2DView: View {
         let isSelected = (recipe.styleID == style)
 
         if style == .standard {
-            // Symmetric vertical dividers flank Standard so Undertones | Standard | Moods stay visually separated
-            // while `.scrollTargetBehavior(.viewAligned)` only snaps onto real style items, dead-center!
+            // Symmetric vertical dividers flank Standard: Subtons (6) | Padrão (1) | Atmosferas (9)
             HStack(spacing: 10) {
                 carouselDivider
                 thumbnailButton(for: style, isSelected: isSelected)
@@ -214,7 +261,7 @@ public struct StylesPad2DView: View {
 
     private var carouselDivider: some View {
         Capsule()
-            .fill(theme.palette.textSecondary.opacity(0.32))
+            .fill(theme.palette.textSecondary.opacity(0.34))
             .frame(width: 2, height: 36)
             .allowsHitTesting(false)
     }
@@ -245,9 +292,8 @@ public struct StylesPad2DView: View {
                 } else {
                     LinearGradient(
                         colors: [
-                            style.profile.meshPalette[6].swiftUIColor,
-                            style.profile.meshPalette[4].swiftUIColor,
-                            style.profile.meshPalette[2].swiftUIColor
+                            style.profile.padPalette[2].swiftUIColor,
+                            style.profile.padPalette[1].swiftUIColor
                         ],
                         startPoint: .bottomLeading,
                         endPoint: .topTrailing
@@ -271,73 +317,119 @@ public struct StylesPad2DView: View {
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
-    // MARK: - 3.2 2D Dot Matrix Pad + Palette Precision Ruler (Customize State)
+    // MARK: - State B: PERSONALIZAR (`PALETA` | `TEXTURA`)
 
-    private var dotMatrixPadWorkspace: some View {
+    private var customizeWorkspace: some View {
         let palette = theme.palette
 
-        return VStack(spacing: 12) {
-            // Clean header row: Style pill + Reset / OK button
+        return VStack(spacing: 10) {
+            // Top bar: `<` (Back), `ESTILOS` / live readout, Reset orb
             HStack(spacing: 8) {
-                HStack(spacing: 6) {
-                    Text(recipe.styleID.profile.displayName.uppercased())
-                        .font(theme.typography.stylePill)
-                        .tracking(1.0)
-                        .foregroundStyle(palette.textPrimary)
-
-                    if hasCustomToneOrColor {
-                        Text(String(format: "%+.0f / %+.0f", recipe.styleTone * 100, recipe.styleColor * 100))
-                            .font(theme.typography.telemetrySmall)
-                            .monospacedDigit()
-                            .foregroundStyle(palette.textSecondary)
-                    }
-                }
-                .padding(.horizontal, 12)
-                .frame(height: 30)
-                .luminaGlassCapsule(interactive: false)
-
-                Spacer(minLength: 8)
-
-                if hasCustomToneOrColor {
-                    Button {
-                        Haptics.detent()
-                        let profile = recipe.styleID.profile
-                        withAnimation(.spring(response: 0.30, dampingFraction: 0.80)) {
-                            recipe.styleTone = profile.defaultTone
-                            recipe.styleColor = profile.defaultColor
-                        }
-                        onCommit()
-                    } label: {
-                        Image(systemName: "arrow.counterclockwise")
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(palette.textSecondary)
-                            .frame(width: 30, height: 30)
-                            .contentShape(Circle())
-                            .luminaGlass(in: Circle(), interactive: true)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Redefinir Tom e Cor")
-                }
-
                 Button {
                     Haptics.lightTap()
                     withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
                         isCustomizingPad = false
                     }
                 } label: {
-                    Text("OK")
-                        .font(theme.typography.stylePill)
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(palette.textPrimary)
-                        .padding(.horizontal, 14)
-                        .frame(height: 30)
-                        .contentShape(Capsule())
-                        .luminaGlassCapsule(interactive: true)
+                        .frame(width: 32, height: 32)
+                        .contentShape(Circle())
+                        .luminaGlass(in: Circle(), interactive: true)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Concluir personalização")
+                .accessibilityLabel("Voltar para o carrossel de estilos")
+
+                Spacer(minLength: 4)
+
+                VStack(spacing: 1) {
+                    Text(customizeHeaderTitle)
+                        .font(theme.typography.stylePill)
+                        .monospacedDigit()
+                        .tracking(1.1)
+                        .foregroundStyle(palette.textPrimary)
+                        .contentTransition(.numericText())
+
+                    Text(recipe.combinedStyleBadgeLabel)
+                        .font(.system(size: 9.5, weight: .medium))
+                        .tracking(0.8)
+                        .foregroundStyle(palette.textSecondary)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 4)
+
+                Button {
+                    Haptics.detent()
+                    withAnimation(.spring(response: 0.30, dampingFraction: 0.80)) {
+                        recipe.resetStyleCustomization()
+                    }
+                    onCommit()
+                } label: {
+                    Image(systemName: "arrow.counterclockwise")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(hasCustomizationToReset ? palette.textPrimary : palette.textTertiary)
+                        .frame(width: 32, height: 32)
+                        .contentShape(Circle())
+                        .luminaGlass(in: Circle(), interactive: hasCustomizationToReset)
+                }
+                .buttonStyle(.plain)
+                .disabled(!hasCustomizationToReset)
+                .accessibilityLabel("Redefinir personalização do estilo")
             }
 
-            // Center 176pt stage: 2D Dot Matrix Pad <-> Palette Precision Ruler
+            // Segmented Liquid Glass switcher: `PALETA` | `TEXTURA`
+            HStack(spacing: 4) {
+                ForEach(StyleCustomizeSection.allCases) { section in
+                    let isSelected = (customizeSection == section)
+                    Button {
+                        guard customizeSection != section else { return }
+                        Haptics.selection()
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                            customizeSection = section
+                        }
+                    } label: {
+                        Text(section.uppercaseTitle)
+                            .font(theme.typography.stylePill)
+                            .tracking(0.9)
+                            .foregroundStyle(isSelected ? palette.textPrimary : palette.textSecondary)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 30)
+                            .background {
+                                if isSelected {
+                                    Capsule()
+                                        .fill(palette.glassSelectionFill)
+                                        .matchedGeometryEffect(id: "styleCustomizeTab", in: customizeTabNS)
+                                }
+                            }
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(3)
+            .luminaGlassCapsule(interactive: true)
+
+            // Fixed-height content stage so toggling PALETA <-> TEXTURA never shifts layout height
+            ZStack {
+                if customizeSection == .palette {
+                    paletteSectionContent
+                        .transition(.opacity.combined(with: .scale(scale: 0.97)))
+                } else {
+                    textureSectionContent
+                        .transition(.opacity.combined(with: .scale(scale: 0.97)))
+                }
+            }
+            .frame(height: padSize + 48)
+            .animation(.spring(response: 0.30, dampingFraction: 0.84), value: customizeSection)
+        }
+    }
+
+    // MARK: - Sub-screen 1: PALETA (2D Dot Matrix Pad + Intensity Bar/Ruler)
+
+    private var paletteSectionContent: some View {
+        VStack(spacing: 12) {
             ZStack {
                 dotMatrixPad2D
                     .opacity(isScrubbingPalette ? 0.0 : 1.0)
@@ -345,24 +437,65 @@ public struct StylesPad2DView: View {
                     .allowsHitTesting(!isScrubbingPalette)
 
                 if isScrubbingPalette {
-                    paletteScrubbingRulerOverlay
-                        .transition(.scale(scale: 0.94).combined(with: .opacity))
+                    precisionRulerOverlay(
+                        value: recipe.stylePalette,
+                        caption: "PALETA",
+                        accent: styleHighlightColor
+                    )
+                    .transition(.scale(scale: 0.94).combined(with: .opacity))
                 }
             }
             .frame(height: padSize)
             .animation(.spring(response: 0.30, dampingFraction: 0.82), value: isScrubbingPalette)
 
-            // Compact Palette / Intensity bar (`− |||||||||| +`) with scrubbing interaction
-            paletteCompactBar
+            intensityCompactBar(
+                value: recipe.stylePalette,
+                accent: styleHighlightColor,
+                decreaseLabel: "Diminuir intensidade da paleta",
+                increaseLabel: "Aumentar intensidade da paleta",
+                onStep: { delta in
+                    recipe.stylePalette = min(max((recipe.stylePalette + delta).rounded(), 0.0), 100.0)
+                    onCommit()
+                },
+                onDragChanged: { translationX in
+                    if !isScrubbingPalette {
+                        isScrubbingPalette = true
+                        paletteDragStartValue = recipe.stylePalette
+                        lastPaletteStep = Int(recipe.stylePalette.rounded())
+                        Haptics.lightTap()
+                    }
+                    let start = paletteDragStartValue ?? recipe.stylePalette
+                    let next = min(max(start + (translationX / 2.1), 0.0), 100.0)
+                    recipe.stylePalette = next
+                    let step = Int(next.rounded())
+                    if step != lastPaletteStep {
+                        lastPaletteStep = step
+                        Haptics.selection()
+                    }
+                },
+                onDragEnded: {
+                    isScrubbingPalette = false
+                    paletteDragStartValue = nil
+                    lastPaletteStep = nil
+                    onCommit()
+                }
+            )
         }
-        .padding(.vertical, 2)
     }
 
     private var dotMatrixPad2D: some View {
-        let profile = recipe.styleID.profile
+        let profile = styleProfile
         let meshColors = profile.meshPalette.map(\.swiftUIColor)
-        let norm = StylePad2DMath.normalizedPoint(color: recipe.styleColor, tone: recipe.styleTone)
-        let defaultNorm = StylePad2DMath.normalizedPoint(color: profile.defaultColor, tone: profile.defaultTone)
+        let norm = StylePad2DMath.normalizedPoint(
+            color: recipe.styleColor,
+            tone: recipe.styleTone,
+            isMonochrome: profile.isMonochrome
+        )
+        let defaultNorm = StylePad2DMath.normalizedPoint(
+            color: profile.defaultColor,
+            tone: profile.defaultTone,
+            isMonochrome: profile.isMonochrome
+        )
 
         let cx = Float(min(max(0.32 + norm.nx * 0.36, 0.22), 0.78))
         let cy = Float(min(max(0.32 + norm.ny * 0.36, 0.22), 0.78))
@@ -387,10 +520,8 @@ public struct StylesPad2DView: View {
             let defaultY = inset + CGFloat(defaultNorm.ny) * gridH
 
             ZStack {
-                // Multi-point dynamic style gradient
                 MeshGradient(width: 3, height: 3, points: points, colors: meshColors)
 
-                // Soft optical vignette inside pad so dots stay legible at edges
                 RadialGradient(
                     colors: [Color.clear, Color.black.opacity(0.24)],
                     center: .center,
@@ -399,18 +530,18 @@ public struct StylesPad2DView: View {
                 )
                 .allowsHitTesting(false)
 
-                // 11x11 Dot Matrix with Gaussian/cosine proximity lens magnification
                 DotMatrixGridCanvas(
                     puckPosition: CGPoint(x: puckX, y: puckY),
                     defaultPosition: CGPoint(x: defaultX, y: defaultY),
                     inset: inset,
+                    isMonochrome: profile.isMonochrome,
                     lensProgress: isDraggingPad ? 1.0 : 0.0
                 )
                 .allowsHitTesting(false)
                 .animation(.spring(response: 0.32, dampingFraction: 0.78), value: isDraggingPad)
 
-                // Active tactile indicator puck: 14pt crisp dot at rest -> 38pt luminous disc while dragging
-                let puckDiameter: CGFloat = isDraggingPad ? 38 : 14
+                // Active puck: 14pt crisp dot at rest -> 36pt luminous disc during drag
+                let puckDiameter: CGFloat = isDraggingPad ? 36 : 14
                 Circle()
                     .fill(Color.white.opacity(isDraggingPad ? 0.94 : 0.98))
                     .frame(width: puckDiameter, height: puckDiameter)
@@ -435,7 +566,7 @@ public struct StylesPad2DView: View {
                 )
                 .allowsHitTesting(false)
             )
-            .shadow(color: Color.black.opacity(0.28), radius: 14, y: 6)
+            .shadow(color: Color.black.opacity(0.26), radius: 14, y: 6)
             .contentShape(padShape)
             .gesture(
                 DragGesture(minimumDistance: 0)
@@ -451,7 +582,8 @@ public struct StylesPad2DView: View {
                             y: localY,
                             width: Double(gridW),
                             height: Double(gridH),
-                            detentRadius: 0.08
+                            isMonochrome: profile.isMonochrome,
+                            detentRadius: 8.0
                         )
                         if coords.snappedToCenter {
                             if !hitOriginDetent {
@@ -472,31 +604,209 @@ public struct StylesPad2DView: View {
             )
             .onTapGesture(count: 2) {
                 Haptics.detent()
-                let profile = recipe.styleID.profile
                 withAnimation(.spring(response: 0.32, dampingFraction: 0.78)) {
                     recipe.styleTone = profile.defaultTone
-                    recipe.styleColor = profile.defaultColor
+                    recipe.styleColor = profile.isMonochrome ? 0.0 : profile.defaultColor
                 }
                 onCommit()
             }
         }
         .frame(width: padSize, height: padSize)
         .accessibilityLabel("Pad 2D de Tom e Cor")
-        .accessibilityValue("Tom \(Int((recipe.styleTone * 100).rounded())), Cor \(Int((recipe.styleColor * 100).rounded()))")
+        .accessibilityValue("Tom \(Int(recipe.styleTone.rounded())), Cor \(Int(recipe.styleColor.rounded()))")
     }
 
-    // MARK: - Palette Compact Bar (`− |||||||| +`) & Precision Scrubbing Ruler
+    // MARK: - Sub-screen 2: TEXTURA (5 Circular Buttons + Independent Grain + Intensity Ruler)
 
-    private var paletteCompactBar: some View {
+    private var textureSectionContent: some View {
+        let palette = theme.palette
+        let showIntensityBar = (recipe.textureMode != .standard)
+
+        return VStack(spacing: 12) {
+            ZStack {
+                VStack(spacing: 18) {
+                    // 5 Circular 48pt buttons: PADRÃO, PELE SUAVE, BRILHO, FILME | GRANULAÇÃO
+                    HStack(alignment: .top, spacing: 0) {
+                        ForEach(PhotoTextureMode.allCases) { mode in
+                            let isSelected = (recipe.textureMode == mode)
+                            textureCircularButton(
+                                title: mode.uppercaseLabel,
+                                iconName: mode.iconName,
+                                isActive: isSelected
+                            ) {
+                                Haptics.selection()
+                                withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                                    recipe.applyTextureMode(mode)
+                                }
+                                onCommit()
+                            }
+                            .frame(maxWidth: .infinity)
+                        }
+
+                        // Subtle vertical divider separating exclusive Texture modes from independent Grain toggle
+                        Capsule()
+                            .fill(palette.textSecondary.opacity(0.32))
+                            .frame(width: 1.5, height: 34)
+                            .padding(.top, 7)
+                            .padding(.horizontal, 4)
+
+                        // Independent GRANULAÇÃO toggle
+                        textureCircularButton(
+                            title: "GRANULAÇÃO",
+                            iconName: "circle.hexagongrid",
+                            isActive: recipe.isGrainEnabled
+                        ) {
+                            Haptics.selection()
+                            withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                                recipe.isGrainEnabled.toggle()
+                            }
+                            onCommit()
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+
+                    // Helpful concise hint explaining the selected texture/grain behavior
+                    Text(textureDescription)
+                        .font(theme.typography.caption)
+                        .foregroundStyle(palette.textSecondary)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(2)
+                        .padding(.horizontal, 12)
+                }
+                .opacity(isScrubbingTexture ? 0.0 : 1.0)
+                .scaleEffect(isScrubbingTexture ? 0.94 : 1.0)
+                .allowsHitTesting(!isScrubbingTexture)
+
+                if isScrubbingTexture {
+                    precisionRulerOverlay(
+                        value: recipe.textureIntensity,
+                        caption: recipe.textureMode.uppercaseLabel,
+                        accent: palette.accent
+                    )
+                    .transition(.scale(scale: 0.94).combined(with: .opacity))
+                }
+            }
+            .frame(height: padSize)
+            .animation(.spring(response: 0.30, dampingFraction: 0.82), value: isScrubbingTexture)
+
+            // Bottom 36pt bar slot (identical height to PALETA's bar so switching never jumps)
+            Group {
+                if showIntensityBar {
+                    intensityCompactBar(
+                        value: recipe.textureIntensity,
+                        accent: palette.accent,
+                        decreaseLabel: "Diminuir intensidade da textura",
+                        increaseLabel: "Aumentar intensidade da textura",
+                        onStep: { delta in
+                            recipe.textureIntensity = min(max((recipe.textureIntensity + delta).rounded(), 0.0), 100.0)
+                            onCommit()
+                        },
+                        onDragChanged: { translationX in
+                            if !isScrubbingTexture {
+                                isScrubbingTexture = true
+                                textureDragStartValue = recipe.textureIntensity
+                                lastTextureStep = Int(recipe.textureIntensity.rounded())
+                                Haptics.lightTap()
+                            }
+                            let start = textureDragStartValue ?? recipe.textureIntensity
+                            let next = min(max(start + (translationX / 2.1), 0.0), 100.0)
+                            recipe.textureIntensity = next
+                            let step = Int(next.rounded())
+                            if step != lastTextureStep {
+                                lastTextureStep = step
+                                Haptics.selection()
+                            }
+                        },
+                        onDragEnded: {
+                            isScrubbingTexture = false
+                            textureDragStartValue = nil
+                            lastTextureStep = nil
+                            onCommit()
+                        }
+                    )
+                    .transition(.opacity.combined(with: .scale(scale: 0.94)))
+                } else {
+                    Color.clear
+                        .frame(height: 36)
+                }
+            }
+            .animation(.spring(response: 0.28, dampingFraction: 0.84), value: showIntensityBar)
+        }
+    }
+
+    private func textureCircularButton(
+        title: String,
+        iconName: String,
+        isActive: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        let palette = theme.palette
+
+        return Button(action: action) {
+            VStack(spacing: 7) {
+                ZStack {
+                    if isActive {
+                        Circle()
+                            .fill(Color.white)
+                            .shadow(color: Color.black.opacity(0.22), radius: 6, y: 2)
+                    }
+
+                    Image(systemName: iconName)
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(isActive ? Color(white: 0.08) : palette.textPrimary)
+                }
+                .frame(width: 48, height: 48)
+                .contentShape(Circle())
+                .modifier(InactiveGlassCircleModifier(isActive: isActive))
+
+                Text(title)
+                    .font(.system(size: 8.5, weight: isActive ? .bold : .semibold))
+                    .tracking(0.3)
+                    .foregroundStyle(isActive ? palette.textPrimary : palette.textSecondary)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.8)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(isActive ? .isSelected : [])
+    }
+
+    private var textureDescription: String {
+        switch recipe.textureMode {
+        case .standard:
+            return recipe.isGrainEnabled
+                ? "Granulação analógica ativa sobre a foto original."
+                : "Escolha uma textura óptica ou ative a granulação independente."
+        case .softSkin:
+            return "Suavização seletiva de pele preservando cílios, sobrancelhas e detalhes."
+        case .glow:
+            return "Difusão óptica suave nas altas luzes estilo Black Pro-Mist."
+        case .film:
+            return "Halation quente e rolloff de filme negativo com granulação opcional."
+        }
+    }
+
+    // MARK: - Shared Compact Intensity Bar (`− |||||||| +`) & Precision Ruler Overlay
+
+    private func intensityCompactBar(
+        value: Double,
+        accent: Color,
+        decreaseLabel: String,
+        increaseLabel: String,
+        onStep: @escaping (Double) -> Void,
+        onDragChanged: @escaping (Double) -> Void,
+        onDragEnded: @escaping () -> Void
+    ) -> some View {
         let palette = theme.palette
         let barCount = 14
-        let activeBars = Int((recipe.stylePalette * Double(barCount)).rounded())
+        let activeBars = Int(((value / 100.0) * Double(barCount)).rounded())
 
         return HStack(spacing: 12) {
             Button {
                 Haptics.lightTap()
-                recipe.stylePalette = max(0.0, (recipe.stylePalette - 0.05).roundedToTwoDecimals())
-                onCommit()
+                onStep(-5.0)
             } label: {
                 Image(systemName: "minus")
                     .font(.system(size: 12, weight: .bold))
@@ -505,14 +815,13 @@ public struct StylesPad2DView: View {
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Diminuir intensidade da paleta")
+            .accessibilityLabel(decreaseLabel)
 
-            // Vertical bar visualizer
             HStack(spacing: 4) {
                 ForEach(0..<barCount, id: \.self) { index in
                     let isFilled = index < activeBars
                     Capsule()
-                        .fill(isFilled ? styleHighlightColor : palette.textSecondary.opacity(0.26))
+                        .fill(isFilled ? accent : palette.textSecondary.opacity(0.26))
                         .frame(width: 2.5, height: isFilled ? 14 : 11)
                         .animation(.easeOut(duration: 0.12), value: activeBars)
                 }
@@ -521,8 +830,7 @@ public struct StylesPad2DView: View {
 
             Button {
                 Haptics.lightTap()
-                recipe.stylePalette = min(1.0, (recipe.stylePalette + 0.05).roundedToTwoDecimals())
-                onCommit()
+                onStep(5.0)
             } label: {
                 Image(systemName: "plus")
                     .font(.system(size: 12, weight: .bold))
@@ -531,7 +839,7 @@ public struct StylesPad2DView: View {
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Aumentar intensidade da paleta")
+            .accessibilityLabel(increaseLabel)
         }
         .padding(.horizontal, 10)
         .frame(height: 36)
@@ -540,57 +848,39 @@ public struct StylesPad2DView: View {
         .gesture(
             DragGesture(minimumDistance: 4)
                 .onChanged { drag in
-                    if !isScrubbingPalette {
-                        isScrubbingPalette = true
-                        paletteDragStartValue = recipe.stylePalette
-                        lastPaletteStep = Int((recipe.stylePalette * 100.0).rounded())
-                        Haptics.lightTap()
-                    }
-                    let start = paletteDragStartValue ?? recipe.stylePalette
-                    let delta = Double(drag.translation.width) / 210.0
-                    let next = min(max(start + delta, 0.0), 1.0)
-                    recipe.stylePalette = next
-
-                    let step = Int((next * 100.0).rounded())
-                    if step != lastPaletteStep {
-                        lastPaletteStep = step
-                        Haptics.selection()
-                    }
+                    onDragChanged(Double(drag.translation.width))
                 }
                 .onEnded { _ in
-                    isScrubbingPalette = false
-                    paletteDragStartValue = nil
-                    lastPaletteStep = nil
-                    onCommit()
+                    onDragEnded()
                 }
         )
     }
 
-    private var paletteScrubbingRulerOverlay: some View {
+    private func precisionRulerOverlay(value: Double, caption: String, accent: Color) -> some View {
         let palette = theme.palette
-        let percentValue = Int((recipe.stylePalette * 100.0).rounded())
+        let normalized = min(max(value / 100.0, 0.0), 1.0)
+        let intVal = Int(value.rounded())
 
         return VStack(spacing: 16) {
             VStack(spacing: 2) {
-                Text("\(percentValue)")
+                Text("\(intVal)")
                     .font(theme.typography.rulerReadout)
                     .monospacedDigit()
                     .foregroundStyle(palette.textPrimary)
                     .contentTransition(.numericText())
 
-                Text("PALETA")
+                Text(caption)
                     .font(theme.typography.telemetrySmall)
                     .tracking(1.4)
                     .foregroundStyle(palette.textSecondary)
             }
 
-            // Long horizontal precision ruler with tall center indicator needle
             GeometryReader { geo in
                 let width = max(geo.size.width, 1)
                 let tickCount = 41
                 let spacing: CGFloat = 7.5
                 let totalSpan = CGFloat(tickCount - 1) * spacing
-                let shift = (0.5 - CGFloat(recipe.stylePalette)) * totalSpan
+                let shift = (0.5 - CGFloat(normalized)) * totalSpan
 
                 ZStack {
                     Canvas { context, size in
@@ -610,15 +900,14 @@ public struct StylesPad2DView: View {
                             )
                             let distanceRatio = abs(x - centerX) / max(size.width * 0.5, 1)
                             let edgeAlpha = max(0.0, 1.0 - Double(distanceRatio) * 1.15)
-                            let active = CGFloat(i) / CGFloat(tickCount - 1) <= CGFloat(recipe.stylePalette) + 0.01
+                            let active = CGFloat(i) / CGFloat(tickCount - 1) <= CGFloat(normalized) + 0.01
                             let color = active
-                                ? styleHighlightColor.opacity(edgeAlpha * (isMajor ? 0.95 : 0.72))
+                                ? accent.opacity(edgeAlpha * (isMajor ? 0.95 : 0.72))
                                 : palette.textSecondary.opacity(edgeAlpha * (isMajor ? 0.55 : 0.30))
                             context.fill(Path(roundedRect: rect, cornerRadius: 1), with: .color(color))
                         }
                     }
 
-                    // Crisp stationary center needle
                     Capsule()
                         .fill(palette.textPrimary)
                         .frame(width: 2.5, height: 34)
@@ -633,11 +922,7 @@ public struct StylesPad2DView: View {
     // MARK: - Helpers
 
     private func applySelectedStyle(_ style: PhotographicStyleID) {
-        let profile = style.profile
-        recipe.styleID = style
-        recipe.styleTone = profile.defaultTone
-        recipe.styleColor = profile.defaultColor
-        recipe.stylePalette = profile.defaultPalette
+        recipe.applyStyle(style)
         onCommit()
     }
 
@@ -647,18 +932,31 @@ public struct StylesPad2DView: View {
             source: ci,
             baseRecipe: recipe,
             styles: carouselStyles,
-            thumbnailDimension: 128,
+            thumbnailDimension: 140,
             sourceKey: sourceCacheKey
         )
         styleThumbnails = rendered
     }
 }
 
-/// Animatable 11×11 Dot Matrix Canvas that smoothly drives the Gaussian/cosine lens magnification wave at 60/120fps.
+private struct InactiveGlassCircleModifier: ViewModifier {
+    let isActive: Bool
+
+    func body(content: Content) -> some View {
+        if isActive {
+            content
+        } else {
+            content.luminaGlass(in: Circle(), interactive: true)
+        }
+    }
+}
+
+/// Animatable 11×11 Dot Matrix Canvas driving the Gaussian/cosine proximity lens wave at 60/120fps.
 private struct DotMatrixGridCanvas: View, @MainActor Animatable {
     let puckPosition: CGPoint
     let defaultPosition: CGPoint
     let inset: CGFloat
+    let isMonochrome: Bool
     var lensProgress: Double
 
     var animatableData: Double {
@@ -674,8 +972,8 @@ private struct DotMatrixGridCanvas: View, @MainActor Animatable {
             let stepX = usableW / CGFloat(gridCount - 1)
             let stepY = usableH / CGFloat(gridCount - 1)
 
-            // Nearest grid column/row to active puck so crosshair axes softly illuminate
-            let activeCol = Int(((puckPosition.x - inset) / max(stepX, 1)).rounded())
+            let centerCol = gridCount / 2
+            let activeCol = isMonochrome ? centerCol : Int(((puckPosition.x - inset) / max(stepX, 1)).rounded())
             let activeRow = Int(((puckPosition.y - inset) / max(stepY, 1)).rounded())
 
             let lensRadius = Double(min(size.width, size.height) * 0.34)
@@ -688,13 +986,13 @@ private struct DotMatrixGridCanvas: View, @MainActor Animatable {
                     let dy = Double(y - puckPosition.y)
                     let dist = hypot(dx, dy)
 
-                    let isOnAxis = (row == activeRow || col == activeCol)
+                    let isOnAxis = isMonochrome ? (col == centerCol) : (row == activeRow || col == activeCol)
                     let influence = StylePad2DMath.lensInfluence(distance: dist, radius: lensRadius) * lensProgress
 
-                    let baseRadius: CGFloat = isOnAxis ? 1.85 : 1.45
+                    let baseRadius: CGFloat = isOnAxis ? 1.85 : 1.40
                     let radius = baseRadius + CGFloat(influence) * 2.85
 
-                    let baseAlpha = isOnAxis ? 0.56 : 0.28
+                    let baseAlpha = isOnAxis ? 0.58 : (isMonochrome ? 0.18 : 0.28)
                     let alpha = min(0.92, baseAlpha + influence * 0.52)
 
                     let dotRect = CGRect(x: x - radius, y: y - radius, width: radius * 2, height: radius * 2)
@@ -716,11 +1014,5 @@ private struct DotMatrixGridCanvas: View, @MainActor Animatable {
                 lineWidth: 1.25
             )
         }
-    }
-}
-
-private extension Double {
-    func roundedToTwoDecimals() -> Double {
-        (self * 100.0).rounded() / 100.0
     }
 }

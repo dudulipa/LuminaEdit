@@ -7,17 +7,20 @@ public struct EditorLaunchRequest: Identifiable, Equatable {
     public let project: ProjectDocument
     public let initialTool: EditorToolTab
     public let openStylePadImmediately: Bool
+    public let initialStyleSection: StyleCustomizeSection
     public let openExportImmediately: Bool
 
     public init(
         project: ProjectDocument,
         initialTool: EditorToolTab = .styles,
         openStylePadImmediately: Bool = false,
+        initialStyleSection: StyleCustomizeSection = .palette,
         openExportImmediately: Bool = false
     ) {
         self.project = project
         self.initialTool = initialTool
         self.openStylePadImmediately = openStylePadImmediately
+        self.initialStyleSection = initialStyleSection
         self.openExportImmediately = openExportImmediately
     }
 }
@@ -104,6 +107,7 @@ public struct MainTabShell: View {
                 project: request.project,
                 initialTool: request.initialTool,
                 openStylePadOnAppear: request.openStylePadImmediately,
+                initialStyleSection: request.initialStyleSection,
                 openExportOnAppear: request.openExportImmediately,
                 onDismiss: {
                     activeEditorRequest = nil
@@ -133,13 +137,19 @@ public struct MainTabShell: View {
                 )
                 let tool: EditorToolTab
                 var showStylePad = false
+                var styleSection: StyleCustomizeSection = .palette
                 var showExport = false
                 switch launchConfig.mockScenario {
                 case .stylesCarousel:
                     tool = .styles
-                case .stylesPad:
+                case .stylesPalette:
                     tool = .styles
                     showStylePad = true
+                    styleSection = .palette
+                case .stylesTexture:
+                    tool = .styles
+                    showStylePad = true
+                    styleSection = .texture
                 case .crop:
                     tool = .crop
                 case .export:
@@ -152,6 +162,7 @@ public struct MainTabShell: View {
                     project: seedProject,
                     initialTool: tool,
                     openStylePadImmediately: showStylePad,
+                    initialStyleSection: styleSection,
                     openExportImmediately: showExport
                 )
             }

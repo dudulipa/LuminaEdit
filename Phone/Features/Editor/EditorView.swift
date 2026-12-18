@@ -15,6 +15,7 @@ public struct EditorView: View {
     @State private var history: RecipeHistory
     @State private var selectedTool: EditorToolTab
     @State private var isCustomizingStylePad: Bool
+    @State private var styleCustomizeSection: StyleCustomizeSection
     @State private var sourceCIImage: CIImage?
     @State private var isComparingOriginal = false
     @State private var showExportSheet = false
@@ -29,6 +30,7 @@ public struct EditorView: View {
         project: ProjectDocument,
         initialTool: EditorToolTab = .styles,
         openStylePadOnAppear: Bool = false,
+        initialStyleSection: StyleCustomizeSection = .palette,
         openExportOnAppear: Bool = false,
         onDismiss: @escaping () -> Void
     ) {
@@ -37,6 +39,7 @@ public struct EditorView: View {
         self._history = State(initialValue: RecipeHistory(initial: project.recipe))
         self._selectedTool = State(initialValue: initialTool)
         self._isCustomizingStylePad = State(initialValue: openStylePadOnAppear)
+        self._styleCustomizeSection = State(initialValue: initialStyleSection)
         self.openExportOnAppear = openExportOnAppear
         self.onDismiss = onDismiss
     }
@@ -239,6 +242,7 @@ public struct EditorView: View {
                         sourceCacheKey: project.id.uuidString,
                         recipe: $recipe,
                         isCustomizingPad: $isCustomizingStylePad,
+                        customizeSection: $styleCustomizeSection,
                         onCommit: commitRecipeChange
                     )
 
@@ -336,7 +340,7 @@ public struct EditorView: View {
     private func trayHeight(for tool: EditorToolTab) -> CGFloat {
         switch tool {
         case .styles:
-            return isCustomizingStylePad ? 268 : 178
+            return isCustomizingStylePad ? 308 : 178
         case .adjustments:
             return 222
         case .crop:
