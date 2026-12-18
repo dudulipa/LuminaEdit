@@ -210,11 +210,12 @@ public struct HomeView: View {
                     .font(typography.label)
                     .lineLimit(1)
             }
-            .foregroundStyle(palette.textPrimary)
+            .foregroundStyle(Color.white)
             .padding(.horizontal, metrics.spacingMD)
             .frame(minHeight: metrics.touchTarget)
             .contentShape(Capsule())
             .luminaGlassCapsule(interactive: true)
+            .environment(\.colorScheme, .dark)
         }
         .buttonStyle(.plain)
     }

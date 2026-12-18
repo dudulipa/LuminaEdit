@@ -227,7 +227,7 @@ public struct LuminaTelemetryBadge: View {
             .foregroundStyle(
                 emphasized
                     ? palette.accent
-                    : (overPhoto ? palette.textPrimary : palette.textSecondary)
+                    : (overPhoto ? Color.white : palette.textSecondary)
             )
             .padding(.horizontal, 9)
             .padding(.vertical, 4)
@@ -247,7 +247,9 @@ private struct OverPhotoGlassBadgeModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         if overPhoto {
-            content.luminaGlassCapsule(interactive: false)
+            content
+                .luminaGlassCapsule(interactive: false)
+                .environment(\.colorScheme, .dark)
         } else {
             content.overlay(
                 Capsule().strokeBorder(hairline, lineWidth: lineWidth)
