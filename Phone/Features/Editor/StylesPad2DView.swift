@@ -654,7 +654,7 @@ public struct StylesPad2DView: View {
 }
 
 /// Animatable 11×11 Dot Matrix Canvas that smoothly drives the Gaussian/cosine lens magnification wave at 60/120fps.
-private struct DotMatrixGridCanvas: View, Animatable {
+private struct DotMatrixGridCanvas: View, @MainActor Animatable {
     let puckPosition: CGPoint
     let defaultPosition: CGPoint
     let inset: CGFloat

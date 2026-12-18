@@ -69,14 +69,23 @@ jobs:
           echo "Selected Simulator UDID: $SIM_UDID"
           xcrun simctl boot "$SIM_UDID" || true
           xcrun simctl bootstatus "$SIM_UDID" -b
+          sleep 3
 
-          xcodebuild test \
-            -project LuminaEdit.xcodeproj \
-            -scheme LuminaEditSharedTests \
-            -destination "id=$SIM_UDID" \
-            -derivedDataPath build/DerivedDataTests \
-            CODE_SIGNING_ALLOWED=NO \
-            2>&1 | tee unit-tests.log
+          run_tests() {
+            xcodebuild test \
+              -project LuminaEdit.xcodeproj \
+              -scheme LuminaEditSharedTests \
+              -destination "platform=iOS Simulator,id=$SIM_UDID" \
+              -derivedDataPath build/DerivedDataTests \
+              CODE_SIGNING_ALLOWED=NO \
+              2>&1 | tee unit-tests.log
+          }
+
+          if ! run_tests; then
+            echo "First xcodebuild test attempt failed; retrying once after CoreSimulator settle..."
+            sleep 5
+            run_tests
+          fi
 
       - name: Upload Unit Test Log on Failure
         if: failure()
