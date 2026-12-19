@@ -233,4 +233,98 @@ final class StyleEngineSafetyTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(props[kCGImagePropertyPixelHeight] as? Int ?? 0, 5900, "\(style)+\(texture) \(format)")
         }
     }
+
+    /// Grain must not clip wide-gamut colours: a Display P3 green has a negative red channel in extended sRGB.
+    func testGrainKeepsWideGamutColours() {
+        let p3Green = SIMD4<Float>(-0.2247, 1.0419, -0.0786, 1)
+        let src = makeImage(width: 64, height: 64) { _, _ in p3Green }
+        var r = recipe(.standard, texture: .standard)
+        r.isGrainEnabled = true
+        r.grainIntensity = 100
+        let out = render(src, r)
+        let meanRed = out.pixels.map(\.x).reduce(0, +) / Float(out.pixels.count)
+        XCTAssertLessThan(meanRed, -0.15, "grain clipped the P3 green's negative red channel: \(meanRed)")
+    }
+
+    /// Sharpening scales with the image so the saved photo matches the ~1500 px editor preview.
+    func testSharpenRadiusScalesWithResolution() {
+        XCTAssertEqual(ImagePipeline.sharpenRadius(for: CGRect(x: 0, y: 0, width: 1500, height: 1125)), 1.6, accuracy: 0.001)
+        XCTAssertEqual(ImagePipeline.sharpenRadius(for: CGRect(x: 0, y: 0, width: 6000, height: 4500)), 6.4, accuracy: 0.001)
+    }
+
+    /// HDR export writes a fresh gain map built from the edited picture: reading the file back as HDR
+    /// must give brightness above SDR white, and the SDR base must not be a hard clip of the highlights.
+    func testHDRExportKeepsHighlightsAndWritesGainMap() throws {
+        let size = CGRect(x: 0, y: 0, width: 1200, height: 800)
+        let gradient = CIFilter(name: "CILinearGradient", parameters: [
+            "inputPoint0": CIVector(x: 0, y: 0),
+            "inputPoint1": CIVector(x: size.width, y: 0),
+            "inputColor0": CIColor(red: 0.05, green: 0.05, blue: 0.05),
+            "inputColor1": CIColor(red: 3.0, green: 3.0, blue: 3.0, alpha: 1, colorSpace: pipeline.workingColorSpace)!
+        ])!.outputImage!.cropped(to: size)
+        let originalGainMap = CIImage(color: CIColor(red: 1, green: 1, blue: 1)).cropped(to: CGRect(x: 0, y: 0, width: 300, height: 200))
+        let payload = IngestedPhotoPayload(ciImage: gradient, hdrGainMap: originalGainMap, isHDR: true)
+
+        for format in [ExportFormat.heic, ExportFormat.jpeg] {
+            let url = try ExportService.exportToTemporaryFileSync(payload: payload, recipe: .neutral, masks: nil, format: format)
+            defer { try? FileManager.default.removeItem(at: url) }
+
+            let hdr = try XCTUnwrap(CIImage(contentsOf: url, options: [.expandToHDR: true]), "\(format)")
+            let sdr = try XCTUnwrap(CIImage(contentsOf: url), "\(format)")
+            let hdrPeak = peak(of: hdr)
+            XCTAssertGreaterThan(hdrPeak, 1.3, "\(format): no HDR brightness came back (peak \(hdrPeak))")
+
+            // 60% along the ramp the HDR value is ~1.8; a clipped base would already be pure white there.
+            let sdrAt60 = sample(sdr, x: size.width * 0.6, y: size.height * 0.5)
+            XCTAssertLessThan(sdrAt60, 0.99, "\(format): SDR base hard-clips highlights (\(sdrAt60))")
+        }
+    }
+
+    /// The saved photo keeps the original capture date and location instead of "today, no place".
+    func testExportKeepsCaptureDateAndLocation() throws {
+        let src = CIImage(color: CIColor(red: 0.4, green: 0.3, blue: 0.2)).cropped(to: CGRect(x: 0, y: 0, width: 400, height: 300))
+        let metadata: [String: Any] = [
+            kCGImagePropertyOrientation as String: 6,
+            kCGImagePropertyExifDictionary as String: [
+                kCGImagePropertyExifDateTimeOriginal as String: "2026:12:01 10:20:30",
+                kCGImagePropertyExifPixelXDimension as String: 4032
+            ],
+            kCGImagePropertyGPSDictionary as String: [
+                kCGImagePropertyGPSLatitude as String: 22.9068,
+                kCGImagePropertyGPSLatitudeRef as String: "S",
+                kCGImagePropertyGPSLongitude as String: 43.1729,
+                kCGImagePropertyGPSLongitudeRef as String: "W"
+            ]
+        ]
+        let payload = IngestedPhotoPayload(ciImage: src, sourceMetadata: metadata)
+        for format in [ExportFormat.heic, ExportFormat.jpeg] {
+            let url = try ExportService.exportToTemporaryFileSync(payload: payload, recipe: .neutral, masks: nil, format: format)
+            defer { try? FileManager.default.removeItem(at: url) }
+            let source = try XCTUnwrap(CGImageSourceCreateWithURL(url as CFURL, nil))
+            let props = try XCTUnwrap(CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any])
+            let exif = props[kCGImagePropertyExifDictionary as String] as? [String: Any]
+            XCTAssertEqual(exif?[kCGImagePropertyExifDateTimeOriginal as String] as? String, "2026:12:01 10:20:30", "\(format)")
+            let gps = props[kCGImagePropertyGPSDictionary as String] as? [String: Any]
+            XCTAssertEqual(gps?[kCGImagePropertyGPSLatitudeRef as String] as? String, "S", "\(format)")
+            XCTAssertEqual((props[kCGImagePropertyOrientation as String] as? Int) ?? 1, 1, "\(format): pixels are already upright")
+        }
+    }
+
+    private func peak(of image: CIImage) -> Float {
+        let filter = CIFilter(name: "CIAreaMaximum", parameters: [
+            kCIInputImageKey: image,
+            kCIInputExtentKey: CIVector(cgRect: image.extent)
+        ])!
+        var px = [Float](repeating: 0, count: 4)
+        pipeline.ciContext.render(filter.outputImage!, toBitmap: &px, rowBytes: 16, bounds: CGRect(x: 0, y: 0, width: 1, height: 1), format: .RGBAf, colorSpace: pipeline.workingColorSpace)
+        return max(px[0], max(px[1], px[2]))
+    }
+
+    /// Display-referred (gamma-encoded Display P3) value of one pixel, 0...1.
+    private func sample(_ image: CIImage, x: CGFloat, y: CGFloat) -> Float {
+        var px = [Float](repeating: 0, count: 4)
+        let rect = CGRect(x: image.extent.minX + x, y: image.extent.minY + y, width: 1, height: 1)
+        pipeline.ciContext.render(image.cropped(to: rect).transformed(by: CGAffineTransform(translationX: -rect.minX, y: -rect.minY)), toBitmap: &px, rowBytes: 16, bounds: CGRect(x: 0, y: 0, width: 1, height: 1), format: .RGBAf, colorSpace: pipeline.displayColorSpace)
+        return max(px[0], max(px[1], px[2]))
+    }
 }

@@ -39,10 +39,8 @@ public struct ExportSheet: View {
         return copy
     }
 
-    private func resolvedPayload() -> IngestedPhotoPayload {
-        if let payload { return payload }
-        return IngestedPhotoPayload(ciImage: MockDataSource.shared.ciImage(for: "alpine_dusk"))
-    }
+    /// Never falls back to a sample photo: saving must only ever write the user's own picture.
+    private var isPhotoReady: Bool { payload != nil }
 
     public var body: some View {
         let palette = theme.palette
@@ -86,7 +84,7 @@ public struct ExportSheet: View {
                             .font(theme.typography.captionEmphasized)
                             .foregroundStyle(palette.textSecondary)
 
-                        if payload?.isHDR == true && selectedFormat == .heic {
+                        if payload?.isHDR == true {
                             Text("· HDR")
                                 .font(theme.typography.captionEmphasized)
                                 .foregroundStyle(palette.accent)
@@ -188,7 +186,7 @@ public struct ExportSheet: View {
                     .animation(.spring(response: 0.34, dampingFraction: 0.82), value: savedSuccess)
                 }
                 .buttonStyle(.plain)
-                .disabled(isSaving || isPreparingShare)
+                .disabled(isSaving || isPreparingShare || !isPhotoReady)
 
                 Button {
                     Task { await performShareSheet() }
@@ -208,18 +206,18 @@ public struct ExportSheet: View {
                     .frame(maxWidth: .infinity)
                     .frame(height: 46)
                     .contentShape(Capsule())
-                    .luminaGlassCapsule(interactive: !(isSaving || isPreparingShare))
+                    .luminaGlassCapsule(interactive: !(isSaving || isPreparingShare) && isPhotoReady)
                 }
                 .buttonStyle(.plain)
-                .disabled(isSaving || isPreparingShare)
+                .disabled(isSaving || isPreparingShare || !isPhotoReady)
             }
         }
         .padding(.horizontal, metrics.spacingMD + 2)
         .padding(.top, 22)
         .padding(.bottom, metrics.spacingMD)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .task {
-            let activePayload = resolvedPayload()
+        .task(id: isPhotoReady) {
+            guard let activePayload = payload else { return }
             previewImage = await ImagePipeline.shared.renderUIImageAsync(
                 source: activePayload.ciImage,
                 recipe: recipe,
@@ -258,7 +256,7 @@ public struct ExportSheet: View {
             isSaving = false
         }
 
-        let activePayload = resolvedPayload()
+        guard let activePayload = payload else { return }
         let format = selectedFormat
 
         do {
@@ -307,7 +305,7 @@ public struct ExportSheet: View {
 
         cleanupCachedShareFile()
 
-        let activePayload = resolvedPayload()
+        guard let activePayload = payload else { return }
         let format = selectedFormat
 
         do {

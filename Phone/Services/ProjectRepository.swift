@@ -55,10 +55,19 @@ public final class ProjectRepository {
     // MARK: - Persistence
 
     private func loadFromDisk() {
-        if let data = try? Data(contentsOf: Self.projectsFileURL),
-           let decoded = try? codec.decodeEnvelope([ProjectDocument].self, from: data) {
+        guard let data = try? Data(contentsOf: Self.projectsFileURL) else { return }
+        if let decoded = try? codec.decodeEnvelope([ProjectDocument].self, from: data) {
             self.projects = decoded.sorted(by: { $0.updatedAt > $1.updatedAt })
+            return
         }
+        // Unreadable file: keep a copy before starting empty, so the next save never destroys the user's edits.
+        backUpUnreadableProjectsFile()
+    }
+
+    private func backUpUnreadableProjectsFile() {
+        let stamp = Int(Date().timeIntervalSince1970)
+        let backupURL = Self.rootDirectory.appendingPathComponent("projects-unreadable-\(stamp).json")
+        try? FileManager.default.copyItem(at: Self.projectsFileURL, to: backupURL)
     }
 
     private func persistProjects() {

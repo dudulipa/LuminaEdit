@@ -86,6 +86,17 @@ public struct StylesPad2DView: View {
         recipe.styleID.profile
     }
 
+    /// Everything the carousel thumbnails depend on except the style itself (crop, rotation, light, color...).
+    /// Each thumbnail replaces style, texture and grain, so changing those must not re-render the carousel.
+    private var thumbnailBaseKey: String {
+        var base = recipe
+        base.applyStyle(.standard)
+        base.textureMode = .standard
+        base.textureIntensity = 0
+        base.isGrainEnabled = false
+        return "\(sourceCacheKey)_\(base.hashValue)"
+    }
+
     public var body: some View {
         ZStack {
             if isCustomizingPad {
@@ -97,7 +108,7 @@ public struct StylesPad2DView: View {
             }
         }
         .animation(.spring(response: 0.32, dampingFraction: 0.82), value: isCustomizingPad)
-        .task(id: "\(sourceCacheKey)_\(sourceImage != nil)") {
+        .task(id: "\(thumbnailBaseKey)_\(sourceImage != nil)") {
             await loadLiveThumbnails()
         }
     }
@@ -1006,7 +1017,7 @@ public struct StylesPad2DView: View {
             baseRecipe: recipe,
             styles: carouselStyles,
             thumbnailDimension: 140,
-            sourceKey: sourceCacheKey
+            sourceKey: thumbnailBaseKey
         )
         styleThumbnails = rendered
     }

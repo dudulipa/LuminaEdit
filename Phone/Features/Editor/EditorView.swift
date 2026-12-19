@@ -29,6 +29,12 @@ public struct EditorView: View {
     @State private var transientHUDText: String?
     @State private var hudDismissTask: Task<Void, Never>?
     @State private var persistTask: Task<Void, Never>?
+    /// The photo could not be loaded: show a message instead of silently editing a sample landscape.
+    @State private var photoLoadFailed = false
+    /// Last version the user kept (as stored when the editor opened, or the one confirmed with OK).
+    /// Edits auto-save while editing, so `Cancelar` restores this version.
+    @State private var confirmedRecipe: EditRecipe?
+    @State private var hasUnconfirmedSaves = false
 
     private let initialRecipeSnapshot: EditRecipe
     private let forcePadDraggingOnAppear: Bool
@@ -139,6 +145,20 @@ public struct EditorView: View {
                             )
                         }
                     }
+                } else if photoLoadFailed {
+                    VStack(spacing: metrics.spacingSM) {
+                        Image(systemName: "exclamationmark.triangle")
+                            .font(theme.typography.iconMedium)
+                            .foregroundStyle(palette.textSecondary)
+                        Text("Não foi possível abrir esta foto.")
+                            .font(theme.typography.bodyEmphasized)
+                            .foregroundStyle(palette.textPrimary)
+                        Text("Ela pode ter sido apagada ou ainda estar baixando do iCloud. Toque em Cancelar e tente de novo.")
+                            .font(theme.typography.label)
+                            .foregroundStyle(palette.textSecondary)
+                            .multilineTextAlignment(.center)
+                    }
+                    .padding(.horizontal, metrics.spacingLG)
                 } else {
                     ProgressView()
                         .tint(palette.accent)
@@ -192,13 +212,14 @@ public struct EditorView: View {
                 .presentationDragIndicator(.visible)
         }
         .task {
+            if confirmedRecipe == nil {
+                confirmedRecipe = repository.projects.first(where: { $0.id == project.id })?.recipe ?? initialRecipeSnapshot
+            }
             if let loaded = await photoService.loadIngestedPayload(for: project.source) {
                 ingestedPayload = loaded
             } else {
-                ingestedPayload = IngestedPhotoPayload(
-                    ciImage: MockDataSource.shared.ciImage(for: "alpine_dusk"),
-                    capturedStyleInfo: MockDataSource.shared.mockCapturedStyleInfo(for: "alpine_dusk")
-                )
+                // Never substitute a sample photo: the user could edit and save the wrong image.
+                photoLoadFailed = true
             }
 
             if let payload = ingestedPayload {
@@ -214,7 +235,7 @@ public struct EditorView: View {
                 }
             }
 
-            if openExportOnAppear {
+            if openExportOnAppear && ingestedPayload != nil {
                 try? await Task.sleep(for: .milliseconds(700))
                 showExportSheet = true
             }
@@ -263,7 +284,8 @@ public struct EditorView: View {
         let palette = theme.palette
         let metrics = theme.metrics
         let familyBadge = (selectedTool == .styles) ? recipe.styleID.familyBadgeTitle : nil
-        let isOKActive = !recipe.isIdentity || (recipe != initialRecipeSnapshot)
+        let isPhotoReady = ingestedPayload != nil
+        let isOKActive = isPhotoReady && (!recipe.isIdentity || (recipe != initialRecipeSnapshot))
 
         return VStack(spacing: 6) {
             // Row 1: Cancelar & OK / Exportar
@@ -271,6 +293,7 @@ public struct EditorView: View {
                 HStack {
                     Button {
                         Haptics.lightTap()
+                        discardUnconfirmedEdits()
                         onDismiss()
                     } label: {
                         Text("Cancelar")
@@ -289,6 +312,8 @@ public struct EditorView: View {
                     Button {
                         Haptics.mediumTap()
                         persistCurrentProject()
+                        confirmedRecipe = project.recipe
+                        hasUnconfirmedSaves = false
                         showExportSheet = true
                     } label: {
                         Text(dynamicTypeSize.isAccessibilitySize ? "OK" : "OK")
@@ -302,6 +327,7 @@ public struct EditorView: View {
                             .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
+                    .disabled(!isPhotoReady)
                     .accessibilityLabel("OK e Exportar")
                 }
             }
@@ -603,6 +629,17 @@ public struct EditorView: View {
         persistTask = nil
         project.recipe = recipe.clamped()
         repository.saveProject(project)
+        hasUnconfirmedSaves = true
+    }
+
+    /// `Cancelar`: drop the pending auto-save and put back the version the user last kept.
+    private func discardUnconfirmedEdits() {
+        persistTask?.cancel()
+        persistTask = nil
+        guard hasUnconfirmedSaves, let confirmedRecipe else { return }
+        project.recipe = confirmedRecipe
+        repository.saveProject(project)
+        hasUnconfirmedSaves = false
     }
 
     private func showTransientHUD(_ text: String) {
