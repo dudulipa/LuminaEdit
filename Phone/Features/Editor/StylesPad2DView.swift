@@ -97,28 +97,6 @@ public struct StylesPad2DView: View {
             }
         }
         .animation(.spring(response: 0.32, dampingFraction: 0.82), value: isCustomizingPad)
-        .onAppear {
-            if centeredStyleID == nil || centeredStyleID != recipe.styleID {
-                isSynchronizingScroll = true
-                centeredStyleID = recipe.styleID
-                Task { @MainActor in
-                    try? await Task.sleep(for: .milliseconds(80))
-                    isSynchronizingScroll = false
-                }
-            }
-        }
-        .onChange(of: recipe.styleID) { _, newStyle in
-            if centeredStyleID != newStyle {
-                isSynchronizingScroll = true
-                withAnimation(.spring(response: 0.30, dampingFraction: 0.84)) {
-                    centeredStyleID = newStyle
-                }
-                Task { @MainActor in
-                    try? await Task.sleep(for: .milliseconds(120))
-                    isSynchronizingScroll = false
-                }
-            }
-        }
         .task(id: "\(sourceCacheKey)_\(sourceImage != nil)") {
             await loadLiveThumbnails()
         }
@@ -151,37 +129,63 @@ public struct StylesPad2DView: View {
             GeometryReader { geo in
                 let sideMargin = max((geo.size.width - metrics.styleThumbWidth) * 0.5, 0)
 
-                ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(spacing: 6) {
-                        ForEach(carouselStyles) { style in
-                            carouselItem(for: style)
-                                .id(style)
+                ScrollViewReader { scrollProxy in
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(carouselStyles) { style in
+                                carouselItem(for: style)
+                                    .id(style)
+                            }
+                        }
+                        .scrollTargetLayout()
+                        .frame(height: metrics.styleThumbHeight + 8)
+                    }
+                    .contentMargins(.horizontal, sideMargin, for: .scrollContent)
+                    .scrollTargetBehavior(.viewAligned)
+                    .scrollPosition(id: $centeredStyleID, anchor: .center)
+                    .onAppear {
+                        isSynchronizingScroll = true
+                        centeredStyleID = recipe.styleID
+                        scrollProxy.scrollTo(recipe.styleID, anchor: .center)
+                        Task { @MainActor in
+                            try? await Task.sleep(for: .milliseconds(80))
+                            scrollProxy.scrollTo(recipe.styleID, anchor: .center)
+                            try? await Task.sleep(for: .milliseconds(80))
+                            isSynchronizingScroll = false
                         }
                     }
-                    .scrollTargetLayout()
-                    .frame(height: metrics.styleThumbHeight + 8)
-                }
-                .contentMargins(.horizontal, sideMargin, for: .scrollContent)
-                .scrollTargetBehavior(.viewAligned)
-                .scrollPosition(id: $centeredStyleID, anchor: .center)
-                .onChange(of: centeredStyleID) { _, newStyle in
-                    guard let newStyle, !isSynchronizingScroll else { return }
-                    guard newStyle != recipe.styleID else { return }
-                    Haptics.selection()
-                    applySelectedStyle(newStyle)
-                }
-                .mask(
-                    LinearGradient(
-                        stops: [
-                            .init(color: .clear, location: 0.0),
-                            .init(color: .black, location: 0.10),
-                            .init(color: .black, location: 0.90),
-                            .init(color: .clear, location: 1.0)
-                        ],
-                        startPoint: .leading,
-                        endPoint: .trailing
+                    .onChange(of: recipe.styleID) { _, newStyle in
+                        if centeredStyleID != newStyle {
+                            isSynchronizingScroll = true
+                            withAnimation(.spring(response: 0.30, dampingFraction: 0.84)) {
+                                centeredStyleID = newStyle
+                                scrollProxy.scrollTo(newStyle, anchor: .center)
+                            }
+                            Task { @MainActor in
+                                try? await Task.sleep(for: .milliseconds(150))
+                                isSynchronizingScroll = false
+                            }
+                        }
+                    }
+                    .onChange(of: centeredStyleID) { _, newStyle in
+                        guard let newStyle, !isSynchronizingScroll else { return }
+                        guard newStyle != recipe.styleID else { return }
+                        Haptics.selection()
+                        applySelectedStyle(newStyle)
+                    }
+                    .mask(
+                        LinearGradient(
+                            stops: [
+                                .init(color: .clear, location: 0.0),
+                                .init(color: .black, location: 0.10),
+                                .init(color: .black, location: 0.90),
+                                .init(color: .clear, location: 1.0)
+                            ],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
                     )
-                )
+                }
             }
             .frame(height: metrics.styleThumbHeight + 10)
             .padding(.bottom, 14)

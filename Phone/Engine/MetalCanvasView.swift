@@ -325,10 +325,12 @@ public struct MetalCanvasView: UIViewRepresentable {
             let tx = (drawableSize.width - scaledW) * 0.5 + panOffset.width * pixelScale
             let ty = (drawableSize.height - scaledH) * 0.5 - panOffset.height * pixelScale
 
+            let fittedRect = CGRect(x: tx, y: ty, width: scaledW, height: scaledH).integral
             let transformed = image
                 .transformed(by: CGAffineTransform(translationX: -imgExtent.origin.x, y: -imgExtent.origin.y))
                 .transformed(by: CGAffineTransform(scaleX: finalScale, y: finalScale))
                 .transformed(by: CGAffineTransform(translationX: tx, y: ty))
+                .cropped(to: fittedRect)
 
             var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 1
             parent.backgroundColor.getRed(&r, green: &g, blue: &b, alpha: &a)

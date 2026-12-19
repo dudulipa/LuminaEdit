@@ -318,6 +318,14 @@ kernel void lumina_texture_grain_kernel(
         return;
     }
 
+    // Normalized full-image UV coordinates so tiled 48MP exports match live preview seamlessly
+    float globalX = u.tileOriginX + float(gid.x);
+    float globalY = u.tileOriginY + float(gid.y);
+    if (globalX < 0.0f || globalX >= u.fullWidth || globalY < 0.0f || globalY >= u.fullHeight) {
+        outTexture.write(float4(0.0f), gid);
+        return;
+    }
+
     int inW = int(inTexture.get_width());
     int inH = int(inTexture.get_height());
     int2 inCoord = int2(
@@ -328,9 +336,6 @@ kernel void lumina_texture_grain_kernel(
     float4 src = inTexture.read(uint2(inCoord));
     float3 rgb = src.rgb;
 
-    // Normalized full-image UV coordinates so tiled 48MP exports match live preview seamlessly
-    float globalX = u.tileOriginX + float(gid.x);
-    float globalY = u.tileOriginY + float(gid.y);
     float2 uv = float2(
         globalX / max(u.fullWidth - 1.0f, 1.0f),
         globalY / max(u.fullHeight - 1.0f, 1.0f)
