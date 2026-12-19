@@ -248,12 +248,29 @@ public final class PhotoLibraryService {
         }
 
         do {
-            try await PHPhotoLibrary.shared().performChanges {
-                PHAssetChangeRequest.creationRequestForAssetFromImage(atFileURL: fileURL)
-            }
+            try await Self.addImageFileToLibrary(fileURL)
         } catch {
             throw PhotoLibraryExportError.saveFailed(error.localizedDescription)
         }
+    }
+
+    /// `nonisolated` on purpose: Photos calls the change block on a background queue, and a closure
+    /// created inside this `@MainActor` class would be MainActor-isolated and crash the app (Swift 6 isolation trap).
+    nonisolated private static func addImageFileToLibrary(_ fileURL: URL) async throws {
+        try await PHPhotoLibrary.shared().performChanges {
+            PHAssetChangeRequest.creationRequestForAssetFromImage(atFileURL: fileURL)
+        }
+    }
+
+    /// Small decoded image for thumbnails: Photos library assets come from `PHImageManager` at screen size
+    /// instead of ingesting the full 48 MP original (bytes, gain map, mattes) just to draw a 420 px card.
+    public func loadPreviewCIImage(for source: ProjectSource, maxDimension: CGFloat) async -> CIImage? {
+        if case .photoLibrary(let localID) = source, !useMockData {
+            guard let asset = assetLookup[localID] ?? PHAsset.fetchAssets(withLocalIdentifiers: [localID], options: nil).firstObject,
+                  let image = await requestUIImage(for: asset, targetSize: CGSize(width: maxDimension, height: maxDimension), contentMode: .aspectFit) else { return nil }
+            return CIImage(image: image, options: [.applyOrientationProperty: true])
+        }
+        return await loadFullResolutionCIImage(for: source)
     }
 
     private func requestUIImage(

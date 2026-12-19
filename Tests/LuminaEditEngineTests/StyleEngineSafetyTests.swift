@@ -1,5 +1,6 @@
 import XCTest
 import CoreImage
+import ImageIO
 @testable import LuminaEdit
 import LuminaEditShared
 
@@ -200,6 +201,36 @@ final class StyleEngineSafetyTests: XCTestCase {
                 let dGrey = abs(luma(g) - luma(base.pixels[base.width + 24]))
                 XCTAssertLessThanOrEqual(dRed, dGrey + 0.015, "\(style.rawValue) relights saturated red more than grey")
             }
+        }
+    }
+
+    /// Full 48 MP export through the real tiled export context, HEIC (with gain map) and JPEG,
+    /// with the heaviest textures on. Catches crashes in the render/write path before they reach a device.
+    func testFullResolution48MPExportWritesDecodableFile() throws {
+        let size = CGRect(x: 0, y: 0, width: 8000, height: 6000)
+        let gradient = CIFilter(name: "CILinearGradient", parameters: [
+            "inputPoint0": CIVector(x: 0, y: 0),
+            "inputPoint1": CIVector(x: 0, y: size.height),
+            "inputColor0": CIColor(red: 0.05, green: 0.04, blue: 0.08),
+            "inputColor1": CIColor(red: 2.2, green: 2.0, blue: 1.6, alpha: 1, colorSpace: pipeline.workingColorSpace)!
+        ])!.outputImage!.cropped(to: size)
+        let gainMap = CIImage(color: CIColor(red: 0.5, green: 0.5, blue: 0.5)).cropped(to: CGRect(x: 0, y: 0, width: 2016, height: 1512))
+        let payload = IngestedPhotoPayload(ciImage: gradient, hdrGainMap: gainMap, isHDR: true)
+
+        let cases: [(PhotographicStyleID, PhotoTextureMode, ExportFormat)] = [
+            (.dramatic, .film, .heic),
+            (.gold, .softSkin, .jpeg),
+            (.roseGold, .glow, .heic)
+        ]
+        for (style, texture, format) in cases {
+            var r = recipe(style, texture: texture, intensity: 80)
+            r.isGrainEnabled = true
+            let url = try ExportService.exportToTemporaryFileSync(payload: payload, recipe: r, masks: nil, format: format)
+            defer { try? FileManager.default.removeItem(at: url) }
+            let src = try XCTUnwrap(CGImageSourceCreateWithURL(url as CFURL, nil), "\(style)+\(texture) wrote no image")
+            let props = try XCTUnwrap(CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any])
+            XCTAssertGreaterThanOrEqual(props[kCGImagePropertyPixelWidth] as? Int ?? 0, 7900, "\(style)+\(texture) \(format)")
+            XCTAssertGreaterThanOrEqual(props[kCGImagePropertyPixelHeight] as? Int ?? 0, 5900, "\(style)+\(texture) \(format)")
         }
     }
 }

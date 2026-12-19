@@ -394,17 +394,30 @@ public struct HomeView: View {
         }
     }
 
+    /// Cached per (project, recipe): only the project that actually changed is re-rendered.
+    private func projectThumbnail(_ project: ProjectDocument) async -> UIImage? {
+        let key = "project_\(project.id)_\(project.recipe.hashValue)_420"
+        if let cached = ImagePipeline.shared.cachedPreview(forKey: key) { return cached }
+        guard let ci = await photoService.loadPreviewCIImage(for: project.source, maxDimension: 420) else { return nil }
+        return await ImagePipeline.shared.renderUIImageAsync(source: ci, recipe: project.recipe, maxDimension: 420, cacheKey: key)
+    }
+
     private func loadVisualPreviews() async {
         let heroSource = heroProject?.source ?? .mockAsset(id: "alpine_dusk")
         let heroRecipe = heroProject?.recipe ?? EditRecipe.neutral
-        let heroCI = await photoService.loadFullResolutionCIImage(for: heroSource)
-            ?? MockDataSource.shared.ciImage(for: "alpine_dusk")
-
-        heroPreviewImage = await ImagePipeline.shared.renderUIImageAsync(
-            source: heroCI,
-            recipe: heroRecipe,
-            maxDimension: 900
-        )
+        let heroKey = "hero_\(heroSource)_\(heroRecipe.hashValue)_900"
+        if let cached = ImagePipeline.shared.cachedPreview(forKey: heroKey) {
+            heroPreviewImage = cached
+        } else {
+            let heroCI = await photoService.loadPreviewCIImage(for: heroSource, maxDimension: 900)
+                ?? MockDataSource.shared.ciImage(for: "alpine_dusk")
+            heroPreviewImage = await ImagePipeline.shared.renderUIImageAsync(
+                source: heroCI,
+                recipe: heroRecipe,
+                maxDimension: 900,
+                cacheKey: heroKey
+            )
+        }
 
         let styleSeedCI = MockDataSource.shared.ciImage(for: "studio_amber")
         var renderedStyles: [PhotographicStyleID: UIImage] = [:]
@@ -424,12 +437,7 @@ public struct HomeView: View {
 
         var thumbs: [UUID: UIImage] = [:]
         for project in repository.projects.prefix(4) {
-            if let ci = await photoService.loadFullResolutionCIImage(for: project.source),
-               let img = await ImagePipeline.shared.renderUIImageAsync(
-                source: ci,
-                recipe: project.recipe,
-                maxDimension: 420
-               ) {
+            if let img = await projectThumbnail(project) {
                 thumbs[project.id] = img
             }
         }

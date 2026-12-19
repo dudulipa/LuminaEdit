@@ -28,6 +28,7 @@ public struct EditorView: View {
     @State private var histogramData: RGBHistogramData = .empty
     @State private var transientHUDText: String?
     @State private var hudDismissTask: Task<Void, Never>?
+    @State private var persistTask: Task<Void, Never>?
 
     private let initialRecipeSnapshot: EditRecipe
     private let forcePadDraggingOnAppear: Bool
@@ -233,6 +234,9 @@ public struct EditorView: View {
         }
         .onDisappear {
             hudDismissTask?.cancel()
+            if persistTask != nil {
+                persistCurrentProject()
+            }
         }
     }
 
@@ -584,10 +588,19 @@ public struct EditorView: View {
         let clamped = recipe.clamped()
         recipe = clamped
         history.commit(clamped)
-        persistCurrentProject()
+        // Saving re-publishes `repository.projects`, which makes Home / Edições re-render every thumbnail;
+        // swiping the carousel commits on every style that passes the center, so save once it settles.
+        persistTask?.cancel()
+        persistTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(700))
+            guard !Task.isCancelled else { return }
+            persistCurrentProject()
+        }
     }
 
     private func persistCurrentProject() {
+        persistTask?.cancel()
+        persistTask = nil
         project.recipe = recipe.clamped()
         repository.saveProject(project)
     }

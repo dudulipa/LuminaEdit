@@ -266,6 +266,10 @@ public final class ImagePipeline: @unchecked Sendable {
         return CIImage(cgImage: cg).transformed(by: CGAffineTransform(translationX: extent.minX, y: extent.minY))
     }
 
+    public func cachedPreview(forKey key: String) -> UIImage? {
+        previewCache.object(forKey: key as NSString)
+    }
+
     /// `renderUIImage` off the main thread, so Home / Edições / Export never block taps and scrolling.
     public func renderUIImageAsync(
         source: CIImage,

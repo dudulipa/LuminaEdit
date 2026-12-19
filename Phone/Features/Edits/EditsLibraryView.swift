@@ -248,8 +248,11 @@ public struct EditsLibraryView: View {
     private func renderProjectThumbnails() async {
         var next: [UUID: UIImage] = [:]
         for project in repository.projects {
-            if let ci = await photoService.loadFullResolutionCIImage(for: project.source),
-               let img = await ImagePipeline.shared.renderUIImageAsync(source: ci, recipe: project.recipe, maxDimension: 420) {
+            let key = "project_\(project.id)_\(project.recipe.hashValue)_420"
+            if let cached = ImagePipeline.shared.cachedPreview(forKey: key) {
+                next[project.id] = cached
+            } else if let ci = await photoService.loadPreviewCIImage(for: project.source, maxDimension: 420),
+                      let img = await ImagePipeline.shared.renderUIImageAsync(source: ci, recipe: project.recipe, maxDimension: 420, cacheKey: key) {
                 next[project.id] = img
             }
         }
