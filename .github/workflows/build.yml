@@ -94,12 +94,23 @@ jobs:
             run_tests
           fi
 
+          echo "Running app-hosted engine tests (real Core Image + Metal pipeline, HDR anti-solarization)..."
+          xcodebuild test \
+            -project LuminaEdit.xcodeproj \
+            -scheme LuminaEditEngineTests \
+            -destination "platform=iOS Simulator,id=$SIM_UDID" \
+            -derivedDataPath build/DerivedDataEngineTests \
+            CODE_SIGNING_ALLOWED=NO \
+            2>&1 | tee engine-tests.log
+
       - name: Upload Unit Test Log on Failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: unit-tests-failure-log
-          path: unit-tests.log
+          path: |
+            unit-tests.log
+            engine-tests.log
           if-no-files-found: ignore
 
   build-ipa:

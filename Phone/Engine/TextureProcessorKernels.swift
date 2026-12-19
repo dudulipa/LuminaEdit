@@ -35,6 +35,22 @@ private struct LuminaOklabStyleUniforms {
     var skinProtection: Float
     var pad0: Float
     var pad1: Float
+
+    var inOffsetX: Float
+    var inOffsetY: Float
+    var skinOffsetX: Float
+    var skinOffsetY: Float
+
+    var personOffsetX: Float
+    var personOffsetY: Float
+    var pad2: Float
+    var pad3: Float
+}
+
+/// Offset from the output region to an input region in Metal's y-down texel space.
+/// Core Image may hand a processor kernel an input larger than its ROI.
+private func texelOffset(output: CGRect, input: CGRect) -> (x: Float, y: Float) {
+    (Float(output.minX - input.minX), Float(input.maxY - output.maxY))
 }
 
 private struct LuminaTextureGrainUniforms {
@@ -57,6 +73,16 @@ private struct LuminaTextureGrainUniforms {
     var inputOffsetY: Float
     var resStep: Float
     var pad0: Float
+
+    var skinOffsetX: Float
+    var skinOffsetY: Float
+    var bloomOffsetX: Float
+    var bloomOffsetY: Float
+
+    var bloomStrength: Float
+    var bloomTintR: Float
+    var bloomTintG: Float
+    var bloomTintB: Float
 }
 
 // MARK: - Shared Thread-Safe Metal Pipeline State Cache
@@ -135,6 +161,10 @@ final class LuminaOklabStyleProcessorKernel: CIImageProcessorKernel {
 
         let hasSkin = (arguments?[argHasSkinMaskKey] as? Bool) ?? false
         let hasPerson = (arguments?[argHasPersonMaskKey] as? Bool) ?? false
+        let outRegion = output.region
+        let inOff = texelOffset(output: outRegion, input: inputs[0].region)
+        let skinOff = texelOffset(output: outRegion, input: inputs[1].region)
+        let personOff = texelOffset(output: outRegion, input: inputs[2].region)
 
         var uniforms = LuminaOklabStyleUniforms(
             styleTone: Float(recipe.normalizedStyleTone),
@@ -160,7 +190,15 @@ final class LuminaOklabStyleProcessorKernel: CIImageProcessorKernel {
             highlightTintB: Float(profile.oklabHighlightTintB),
             skinProtection: Float(profile.skinProtection),
             pad0: 0,
-            pad1: 0
+            pad1: 0,
+            inOffsetX: inOff.x,
+            inOffsetY: inOff.y,
+            skinOffsetX: skinOff.x,
+            skinOffsetY: skinOff.y,
+            personOffsetX: personOff.x,
+            personOffsetY: personOff.y,
+            pad2: 0,
+            pad3: 0
         )
 
         guard let encoder = cmdBuf.makeComputeCommandEncoder() else { return }
@@ -196,6 +234,7 @@ final class LuminaTextureGrainProcessorKernel: CIImageProcessorKernel {
     static let argFullExtentKey = "fullExtent"
     static let argSeedKey = "seed"
     static let argEffectiveGrainKey = "effectiveGrain"
+    static let argHasBloomKey = "hasBloom"
 
     override class var outputFormat: CIFormat { .RGBAh }
 
@@ -224,9 +263,10 @@ final class LuminaTextureGrainProcessorKernel: CIImageProcessorKernel {
         output: CIImageProcessorOutput
     ) throws {
         guard let inputs,
-              inputs.count >= 2,
+              inputs.count >= 3,
               let inTex = inputs[0].metalTexture,
               let skinTex = inputs[1].metalTexture,
+              let bloomTex = inputs[2].metalTexture,
               let outTex = output.metalTexture,
               let cmdBuf = output.metalCommandBuffer,
               let pipeline = LuminaMetalKernelRegistry.shared.textureGrainPipeline,
@@ -251,6 +291,27 @@ final class LuminaTextureGrainProcessorKernel: CIImageProcessorKernel {
 
         let inRegion = inputs[0].region
         let outRegion = output.region
+        let skinOff = texelOffset(output: outRegion, input: inputs[1].region)
+        let bloomOff = texelOffset(output: outRegion, input: inputs[2].region)
+
+        // Linear-light bloom gain & tint (BRILHO neutral, FILME red-amber halation)
+        let hasBloom = (arguments?[argHasBloomKey] as? Bool) ?? false
+        let isMono = recipe.styleID.profile.isMonochrome
+        let t = Float(recipe.normalizedTextureIntensity)
+        var bloomStrength: Float = 0
+        var tint: (Float, Float, Float) = (1, 1, 1)
+        if hasBloom {
+            switch recipe.textureMode {
+            case .glow:
+                bloomStrength = t * 0.19
+                tint = (1.0, 1.0, 0.96)
+            case .film:
+                bloomStrength = t * 0.24
+                tint = isMono ? (0.55, 0.55, 0.55) : (1.0, 0.36, 0.14)
+            case .standard, .softSkin:
+                break
+            }
+        }
 
         var uniforms = LuminaTextureGrainUniforms(
             textureMode: textureCode,
@@ -268,7 +329,15 @@ final class LuminaTextureGrainProcessorKernel: CIImageProcessorKernel {
             inputOffsetX: Float(outRegion.origin.x - inRegion.origin.x),
             inputOffsetY: Float(inRegion.maxY - outRegion.maxY),
             resStep: resStep,
-            pad0: 0
+            pad0: 0,
+            skinOffsetX: skinOff.x,
+            skinOffsetY: skinOff.y,
+            bloomOffsetX: bloomOff.x,
+            bloomOffsetY: bloomOff.y,
+            bloomStrength: bloomStrength,
+            bloomTintR: tint.0,
+            bloomTintG: tint.1,
+            bloomTintB: tint.2
         )
 
         guard let encoder = cmdBuf.makeComputeCommandEncoder() else { return }
@@ -276,6 +345,7 @@ final class LuminaTextureGrainProcessorKernel: CIImageProcessorKernel {
         encoder.setTexture(inTex, index: 0)
         encoder.setTexture(skinTex, index: 1)
         encoder.setTexture(outTex, index: 2)
+        encoder.setTexture(bloomTex, index: 3)
         encoder.setBytes(&uniforms, length: MemoryLayout<LuminaTextureGrainUniforms>.stride, index: 0)
 
         let w = outTex.width

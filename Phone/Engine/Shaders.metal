@@ -36,6 +36,18 @@ struct LuminaOklabStyleUniforms {
     float skinProtection;
     float pad0;
     float pad1;
+
+    // Per-input offsets (output region vs. each input region, Metal y-down): Core Image may hand
+    // a processor kernel inputs larger than the ROI, so reading at `gid` misaligns tiles.
+    float inOffsetX;
+    float inOffsetY;
+    float skinOffsetX;
+    float skinOffsetY;
+
+    float personOffsetX;
+    float personOffsetY;
+    float pad2;
+    float pad3;
 };
 
 struct LuminaTextureGrainUniforms {
@@ -59,7 +71,26 @@ struct LuminaTextureGrainUniforms {
     float inputOffsetY;       // output.region.origin.y - input.region.origin.y
     float resStep;            // resolution-proportional filter radius scale
     float pad0;
+
+    float skinOffsetX;
+    float skinOffsetY;
+    float bloomOffsetX;
+    float bloomOffsetY;
+
+    // Additive linear-light bloom (BRILHO) / halation (FILME); replaces the old Screen blend,
+    // which inverts (solarizes) once HDR values exceed 1.0.
+    float bloomStrength;
+    float bloomTintR;
+    float bloomTintG;
+    float bloomTintB;
 };
+
+static inline uint2 offsetCoord(uint2 gid, float offX, float offY, uint w, uint h) {
+    return uint2(
+        uint(clamp(int(gid.x) + int(round(offX)), 0, int(w) - 1)),
+        uint(clamp(int(gid.y) + int(round(offY)), 0, int(h) - 1))
+    );
+}
 
 // MARK: - Perceptual Oklab (D65) Color Space Conversions (HDR & Extended Display P3 Safe)
 
@@ -125,7 +156,7 @@ kernel void lumina_oklab_style_kernel(
         return;
     }
 
-    float4 src = inTexture.read(gid);
+    float4 src = inTexture.read(offsetCoord(gid, u.inOffsetX, u.inOffsetY, inTexture.get_width(), inTexture.get_height()));
     float3 linRGB = src.rgb;
 
     // Preserve HDR headroom (> 1.0) gracefully while shaping the perceptual SDR/midtone range
@@ -139,12 +170,12 @@ kernel void lumina_oklab_style_kernel(
     float priorSkin = oklabSkinPrior(origLab);
     float skinMask = priorSkin;
     if (u.hasExternalSkinMask != 0) {
-        float extSkin = clamp(skinMaskTex.read(gid).r, 0.0f, 1.0f);
+        float extSkin = clamp(skinMaskTex.read(offsetCoord(gid, u.skinOffsetX, u.skinOffsetY, skinMaskTex.get_width(), skinMaskTex.get_height())).r, 0.0f, 1.0f);
         skinMask = clamp(max(extSkin, extSkin * 0.75f + priorSkin * 0.25f), 0.0f, 1.0f);
     }
 
     float personMask = (u.hasExternalPersonMask != 0)
-        ? clamp(personMaskTex.read(gid).r, 0.0f, 1.0f)
+        ? clamp(personMaskTex.read(offsetCoord(gid, u.personOffsetX, u.personOffsetY, personMaskTex.get_width(), personMaskTex.get_height())).r, 0.0f, 1.0f)
         : skinMask;
     float backgroundMask = clamp(1.0f - personMask, 0.0f, 1.0f);
 
@@ -201,6 +232,8 @@ kernel void lumina_oklab_style_kernel(
         lab.y = 0.0f;
         lab.z = 0.0f;
     } else {
+        // Tints fade out at pure black and at white/HDR highlights so clouds and speculars stay neutral
+        float endpointGuard = smoothstep(0.0f, 0.12f, sdrL) * (1.0f - smoothstep(0.86f, 1.0f, L));
         float origC = sqrt(lab.y * lab.y + lab.z * lab.z);
         float chromaGuard = smoothstep(0.006f, 0.032f, origC); // keep true neutral grays/walls clean
 
@@ -214,6 +247,8 @@ kernel void lumina_oklab_style_kernel(
             ? mix(1.0f, 1.0f - u.skinProtection * 0.65f, skinMask)
             : (0.30f + 0.70f * backgroundMask) * chromaGuard;
 
+        skinWeight *= endpointGuard;
+        envWeight *= endpointGuard;
         lab.y += u.skinShiftA * skinWeight * (0.45f + 0.55f * midtoneBell);
         lab.z += u.skinShiftB * skinWeight * (0.45f + 0.55f * midtoneBell);
 
@@ -221,8 +256,8 @@ kernel void lumina_oklab_style_kernel(
         lab.z += u.envShiftB * envWeight * (0.35f + 0.65f * midtoneBell);
 
         // Split-toning (shadows vs highlights) attenuated on skin by skinProtection
-        float shadowWeight = pow(1.0f - sdrL, 2.1f) * mix(1.0f, 1.0f - u.skinProtection * 0.55f, skinMask);
-        float highWeight = pow(sdrL, 1.9f) * mix(1.0f, 1.0f - u.skinProtection * 0.45f, skinMask);
+        float shadowWeight = endpointGuard * pow(1.0f - sdrL, 2.1f) * mix(1.0f, 1.0f - u.skinProtection * 0.55f, skinMask);
+        float highWeight = endpointGuard * pow(sdrL, 1.9f) * mix(1.0f, 1.0f - u.skinProtection * 0.45f, skinMask);
         lab.y += u.shadowTintA * shadowWeight + u.highlightTintA * highWeight;
         lab.z += u.shadowTintB * shadowWeight + u.highlightTintB * highWeight;
 
@@ -242,7 +277,7 @@ kernel void lumina_oklab_style_kernel(
     float3 outRGB = oklabToLinearSRGB(finalLab);
 
     // Prevent negative NaN artifacts while preserving wide-gamut & HDR headroom
-    outRGB = select(outRGB, float3(0.0f), isnan(outRGB));
+    outRGB = select(float3(0.0f), outRGB, isfinite(outRGB));
     outTexture.write(float4(outRGB, src.a), gid);
 }
 
@@ -309,6 +344,7 @@ kernel void lumina_texture_grain_kernel(
     texture2d<float, access::read> inTexture [[texture(0)]],
     texture2d<float, access::read> skinMaskTex [[texture(1)]],
     texture2d<float, access::write> outTexture [[texture(2)]],
+    texture2d<float, access::read> bloomTex [[texture(3)]],
     constant LuminaTextureGrainUniforms& u [[buffer(0)]],
     uint2 gid [[thread_position_in_grid]]
 ) {
@@ -345,7 +381,7 @@ kernel void lumina_texture_grain_kernel(
     if (u.textureMode == 1 && u.textureIntensity > 0.005f) {
         float skin = 0.0f;
         if (u.hasExternalSkinMask != 0) {
-            skin = clamp(skinMaskTex.read(gid).r, 0.0f, 1.0f);
+            skin = clamp(skinMaskTex.read(offsetCoord(gid, u.skinOffsetX, u.skinOffsetY, skinMaskTex.get_width(), skinMaskTex.get_height())).r, 0.0f, 1.0f);
         } else {
             skin = oklabSkinPrior(linearSRGBToOklab(rgb));
         }
@@ -377,6 +413,16 @@ kernel void lumina_texture_grain_kernel(
         float shoulderK = 0.09f * t;
         float3 compressed = rgb / (1.0f + max(rgb - 0.65f, 0.0f) * shoulderK);
         rgb = toe + compressed * (1.0f - 0.02f * t);
+    }
+
+    // 2b. BRILHO / FILME light: additive in linear light (monotonic, never inverts HDR > 1.0).
+    // The 1/(1+luma) rolloff keeps already-bright areas from blowing out; with bloom < 1 the
+    // result stays strictly increasing in the base value.
+    if (u.bloomStrength > 0.0005f) {
+        float3 bloom = max(bloomTex.read(offsetCoord(gid, u.bloomOffsetX, u.bloomOffsetY, bloomTex.get_width(), bloomTex.get_height())).rgb, float3(0.0f));
+        float3 light = min(bloom * u.bloomStrength * float3(u.bloomTintR, u.bloomTintG, u.bloomTintB), float3(0.9f));
+        float baseLuma = max(dot(rgb, float3(0.2126f, 0.7152f, 0.0722f)), 0.0f);
+        rgb += light / (1.0f + baseLuma);
     }
 
     // 3. GRANULAR (Procedural Organic Monochrome Film Grain — resolution-normalized & luminance-weighted)
@@ -414,6 +460,6 @@ kernel void lumina_texture_grain_kernel(
         }
     }
 
-    rgb = select(rgb, float3(0.0f), isnan(rgb));
+    rgb = select(float3(0.0f), rgb, isfinite(rgb));
     outTexture.write(float4(rgb, src.a), gid);
 }

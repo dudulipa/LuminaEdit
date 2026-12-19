@@ -59,6 +59,8 @@ targets:
       configs:
         Debug:
           SWIFT_OPTIMIZATION_LEVEL: "-Onone"
+          # Engine tests link against the host app's copy of LuminaEditShared; keep its symbols
+          DEAD_CODE_STRIPPING: NO
         Release:
           SWIFT_OPTIMIZATION_LEVEL: "-O"
           SWIFT_COMPILATION_MODE: wholemodule
@@ -78,6 +80,23 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.lumina7v3q9k5r2n.edit.sharedtests
         GENERATE_INFOPLIST_FILE: YES
 
+  # Hosted in the app: exercises the real Core Image + Metal style engine on the simulator GPU
+  LuminaEditEngineTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Tests/LuminaEditEngineTests
+        type: group
+    dependencies:
+      - target: LuminaEdit
+    settings:
+      base:
+        PRODUCT_NAME: LuminaEditEngineTests
+        PRODUCT_BUNDLE_IDENTIFIER: com.lumina7v3q9k5r2n.edit.enginetests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/LuminaEdit.app/LuminaEdit"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+
 schemes:
   LuminaEdit:
     build:
@@ -93,6 +112,16 @@ schemes:
         - LuminaEditSharedTests
     archive:
       config: Release
+
+  LuminaEditEngineTests:
+    build:
+      targets:
+        LuminaEdit: all
+        LuminaEditEngineTests: [test]
+    test:
+      config: Debug
+      targets:
+        - LuminaEditEngineTests
 
   LuminaEditSharedTests:
     build:

@@ -139,8 +139,8 @@ public final class ImagePipeline: @unchecked Sendable {
             image = applyFallbackStyleStage(to: image, bounds: canonicalBounds, recipe: recipe)
         }
 
-        // Layer 4A — Linear-Light Multi-Scale Optical Bloom (`BRILHO`) & Analog Halation (`FILME`)
-        image = applyLinearLightOpticalBloomStage(to: image, recipe: recipe, bounds: canonicalBounds)
+        // Layer 4A — Linear-light bloom (`BRILHO`) / halation (`FILME`) source; added in the Layer 4B kernel
+        let bloom = includeMetalPost ? makeOpticalBloomImage(from: image, recipe: recipe, bounds: canonicalBounds) : nil
 
         // Luminance Sharpening (clamped & cropped to finite extent)
         if recipe.sharpness > 0.004 {
@@ -160,6 +160,7 @@ public final class ImagePipeline: @unchecked Sendable {
                 bounds: canonicalBounds,
                 recipe: recipe,
                 skinMask: alignedSkinMask,
+                bloom: bloom,
                 seed: seed
             ) {
                 image = texOut
@@ -564,105 +565,47 @@ public final class ImagePipeline: @unchecked Sendable {
 
     // MARK: - Layer 4A: Linear-Light Multi-Scale Optical Bloom (`BRILHO`) & Halation (`FILME`)
 
-    private func applyLinearLightOpticalBloomStage(to input: CIImage, recipe: EditRecipe, bounds: CGRect) -> CIImage {
-        let intensity = recipe.normalizedTextureIntensity
-        guard intensity > 0.005 else { return input }
-
+    /// Isolated, blurred highlights (unscaled). The Layer 4B Metal kernel adds them in linear light.
+    /// Never blend this with `CIScreenBlendMode`: `1 - (1 - a)(1 - b)` inverts once HDR values exceed 1.0
+    /// (bright skies turned brown with white halos around foliage).
+    private func makeOpticalBloomImage(from input: CIImage, recipe: EditRecipe, bounds: CGRect) -> CIImage? {
+        guard recipe.normalizedTextureIntensity > 0.005,
+              recipe.textureMode == .glow || recipe.textureMode == .film else { return nil }
         let longEdge = max(bounds.width, bounds.height)
-        guard longEdge > 1 else { return input }
+        guard longEdge > 1 else { return nil }
 
-        switch recipe.textureMode {
-        case .glow:
-            // Soft-knee highlight isolation in linear light (keeps shadows pure and respects HDR > 1.0 headroom)
-            let threshold = CIFilter.colorMatrix()
-            threshold.inputImage = input
-            let gain: CGFloat = 1.9
-            let bias: CGFloat = -0.82
-            threshold.rVector = CIVector(x: gain, y: 0, z: 0, w: 0)
-            threshold.gVector = CIVector(x: 0, y: gain, z: 0, w: 0)
-            threshold.bVector = CIVector(x: 0, y: 0, z: gain, w: 0)
-            threshold.aVector = CIVector(x: 0, y: 0, z: 0, w: 1)
-            threshold.biasVector = CIVector(x: bias, y: bias, z: bias, w: 0)
+        // Soft-knee threshold in linear light (glow: broad highlights, film: speculars only), HDR capped
+        let isGlow = recipe.textureMode == .glow
+        let gain: CGFloat = isGlow ? 1.9 : 2.6
+        let bias: CGFloat = isGlow ? -0.82 : -1.65
+        let maxComp: CGFloat = isGlow ? 2.5 : 2.0
+        let threshold = CIFilter.colorMatrix()
+        threshold.inputImage = input
+        threshold.rVector = CIVector(x: gain, y: 0, z: 0, w: 0)
+        threshold.gVector = CIVector(x: 0, y: gain, z: 0, w: 0)
+        threshold.bVector = CIVector(x: 0, y: 0, z: gain, w: 0)
+        threshold.aVector = CIVector(x: 0, y: 0, z: 0, w: 1)
+        threshold.biasVector = CIVector(x: bias, y: bias, z: bias, w: 0)
+        let isolated = (threshold.outputImage ?? input).applyingFilter("CIColorClamp", parameters: [
+            "inputMinComponents": CIVector(x: 0, y: 0, z: 0, w: 1),
+            "inputMaxComponents": CIVector(x: maxComp, y: maxComp, z: maxComp, w: 1)
+        ]).cropped(to: bounds)
 
-            let isolatedHighlights = (threshold.outputImage ?? input).applyingFilter("CIColorClamp", parameters: [
-                "inputMinComponents": CIVector(x: 0, y: 0, z: 0, w: 0),
-                "inputMaxComponents": CIVector(x: 2.5, y: 2.5, z: 2.5, w: 1)
-            ]).cropped(to: bounds)
-
-            // Multi-scale optical Gaussian pyramid (short halo + medium halo)
-            let radiusShort = min(max(Float(longEdge * 0.007), 1.5), 42.0)
-            let radiusMedium = min(max(Float(longEdge * 0.022), 4.0), 110.0)
-
-            let blurShort = CIFilter.gaussianBlur()
-            blurShort.inputImage = isolatedHighlights.clampedToExtent()
-            blurShort.radius = radiusShort
-            let shortHalo = blurShort.outputImage?.cropped(to: bounds) ?? isolatedHighlights
-
-            let blurMedium = CIFilter.gaussianBlur()
-            blurMedium.inputImage = isolatedHighlights.clampedToExtent()
-            blurMedium.radius = radiusMedium
-            let mediumHalo = blurMedium.outputImage?.cropped(to: bounds) ?? shortHalo
-
-            let mixBloom = CIFilter.additionCompositing()
-            mixBloom.inputImage = shortHalo
-            mixBloom.backgroundImage = mediumHalo
-            let pyramidBloom = mixBloom.outputImage?.cropped(to: bounds) ?? shortHalo
-
-            let strength = CGFloat(intensity * 0.19)
-            let scaleBloom = CIFilter.colorMatrix()
-            scaleBloom.inputImage = pyramidBloom
-            scaleBloom.rVector = CIVector(x: strength, y: 0, z: 0, w: 0)
-            scaleBloom.gVector = CIVector(x: 0, y: strength, z: 0, w: 0)
-            scaleBloom.bVector = CIVector(x: 0, y: 0, z: strength * 0.96, w: 0)
-            scaleBloom.aVector = CIVector(x: 0, y: 0, z: 0, w: 1)
-            guard let attenuated = scaleBloom.outputImage?.cropped(to: bounds) else { return input }
-
-            let screen = CIFilter.screenBlendMode()
-            screen.inputImage = attenuated
-            screen.backgroundImage = input
-            return screen.outputImage?.cropped(to: bounds) ?? input
-
-        case .film:
-            // Controlled red-amber film emulsion halation around intense specular light sources
-            let threshold = CIFilter.colorMatrix()
-            threshold.inputImage = input
-            let gain: CGFloat = 2.6
-            let bias: CGFloat = -1.65
-            threshold.rVector = CIVector(x: gain, y: 0, z: 0, w: 0)
-            threshold.gVector = CIVector(x: 0, y: gain, z: 0, w: 0)
-            threshold.bVector = CIVector(x: 0, y: 0, z: gain, w: 0)
-            threshold.aVector = CIVector(x: 0, y: 0, z: 0, w: 1)
-            threshold.biasVector = CIVector(x: bias, y: bias, z: bias, w: 0)
-
-            let brightLights = (threshold.outputImage ?? input).applyingFilter("CIColorClamp", parameters: [
-                "inputMinComponents": CIVector(x: 0, y: 0, z: 0, w: 0),
-                "inputMaxComponents": CIVector(x: 2.0, y: 2.0, z: 2.0, w: 1)
-            ]).cropped(to: bounds)
-
-            let halationRadius = min(max(Float(longEdge * 0.014), 2.5), 68.0)
+        func blurred(_ radius: Float) -> CIImage {
             let blur = CIFilter.gaussianBlur()
-            blur.inputImage = brightLights.clampedToExtent()
-            blur.radius = halationRadius
-            guard let blurred = blur.outputImage?.cropped(to: bounds) else { return input }
-
-            let strength = CGFloat(intensity * 0.24)
-            let tint = CIFilter.colorMatrix()
-            tint.inputImage = blurred
-            let isMono = recipe.styleID.profile.isMonochrome
-            tint.rVector = CIVector(x: strength * (isMono ? 0.55 : 1.0), y: 0, z: 0, w: 0)
-            tint.gVector = CIVector(x: 0, y: strength * (isMono ? 0.55 : 0.36), z: 0, w: 0)
-            tint.bVector = CIVector(x: 0, y: 0, z: strength * (isMono ? 0.55 : 0.14), w: 0)
-            tint.aVector = CIVector(x: 0, y: 0, z: 0, w: 1)
-            guard let tinted = tint.outputImage?.cropped(to: bounds) else { return input }
-
-            let screen = CIFilter.screenBlendMode()
-            screen.inputImage = tinted
-            screen.backgroundImage = input
-            return screen.outputImage?.cropped(to: bounds) ?? input
-
-        case .standard, .softSkin:
-            return input
+            blur.inputImage = isolated.clampedToExtent()
+            blur.radius = radius
+            return blur.outputImage?.cropped(to: bounds) ?? isolated
         }
+
+        guard isGlow else {
+            return blurred(min(max(Float(longEdge * 0.014), 2.5), 68.0))
+        }
+        // Short + medium halo; the kernel reads only .rgb, so the summed alpha is irrelevant
+        let sum = CIFilter.additionCompositing()
+        sum.inputImage = blurred(min(max(Float(longEdge * 0.007), 1.5), 42.0))
+        sum.backgroundImage = blurred(min(max(Float(longEdge * 0.022), 4.0), 110.0))
+        return sum.outputImage?.cropped(to: bounds)
     }
 
     // MARK: - Layer 4B: Lazy Metal Texture, Grain & Vignette Kernel
@@ -678,6 +621,7 @@ public final class ImagePipeline: @unchecked Sendable {
     private func needsTextureGrainPass(recipe: EditRecipe) -> Bool {
         recipe.textureMode == .softSkin
             || recipe.textureMode == .film
+            || (recipe.textureMode == .glow && recipe.normalizedTextureIntensity > 0.005)
             || effectiveGrainAmount(for: recipe) > 0.002
             || abs(recipe.vignette) > 0.002
     }
@@ -687,11 +631,13 @@ public final class ImagePipeline: @unchecked Sendable {
         bounds: CGRect,
         recipe: EditRecipe,
         skinMask: CIImage?,
+        bloom: CIImage?,
         seed: Float
     ) -> CIImage? {
         guard LuminaMetalKernelRegistry.shared.textureGrainPipeline != nil else { return nil }
         let placeholderMask = CIImage(color: .black).cropped(to: bounds)
         let args: [String: Any] = [
+            LuminaTextureGrainProcessorKernel.argHasBloomKey: bloom != nil,
             LuminaTextureGrainProcessorKernel.argRecipeKey: recipe,
             LuminaTextureGrainProcessorKernel.argHasSkinMaskKey: skinMask != nil,
             LuminaTextureGrainProcessorKernel.argFullExtentKey: bounds,
@@ -700,7 +646,7 @@ public final class ImagePipeline: @unchecked Sendable {
         ]
         return try? LuminaTextureGrainProcessorKernel.apply(
             withExtent: bounds,
-            inputs: [input, skinMask ?? placeholderMask],
+            inputs: [input, skinMask ?? placeholderMask, bloom ?? placeholderMask],
             arguments: args
         ).cropped(to: bounds)
     }
