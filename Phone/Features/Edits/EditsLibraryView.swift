@@ -249,7 +249,7 @@ public struct EditsLibraryView: View {
         var next: [UUID: UIImage] = [:]
         for project in repository.projects {
             if let ci = await photoService.loadFullResolutionCIImage(for: project.source),
-               let img = ImagePipeline.shared.renderUIImage(source: ci, recipe: project.recipe, maxDimension: 420) {
+               let img = await ImagePipeline.shared.renderUIImageAsync(source: ci, recipe: project.recipe, maxDimension: 420) {
                 next[project.id] = img
             }
         }

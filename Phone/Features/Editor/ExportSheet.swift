@@ -220,7 +220,7 @@ public struct ExportSheet: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .task {
             let activePayload = resolvedPayload()
-            previewImage = ImagePipeline.shared.renderUIImage(
+            previewImage = await ImagePipeline.shared.renderUIImageAsync(
                 source: activePayload.ciImage,
                 recipe: recipe,
                 maxDimension: 220

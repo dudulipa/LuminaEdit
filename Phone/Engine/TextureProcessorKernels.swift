@@ -43,7 +43,7 @@ private struct LuminaOklabStyleUniforms {
 
     var personOffsetX: Float
     var personOffsetY: Float
-    var pad2: Float
+    var midLift: Float
     var pad3: Float
 }
 
@@ -197,7 +197,7 @@ final class LuminaOklabStyleProcessorKernel: CIImageProcessorKernel {
             skinOffsetY: skinOff.y,
             personOffsetX: personOff.x,
             personOffsetY: personOff.y,
-            pad2: 0,
+            midLift: Float(profile.oklabMidLift),
             pad3: 0
         )
 

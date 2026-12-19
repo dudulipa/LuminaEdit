@@ -64,7 +64,8 @@ public final class ImagePipeline: @unchecked Sendable {
             .workingColorSpace: workingSpace,
             .workingFormat: CIFormat.RGBAh,
             .outputColorSpace: outSpace,
-            .cacheIntermediates: true,
+            // Every slider tick builds a new graph, so cached intermediates only burn GPU memory.
+            .cacheIntermediates: false,
             .useSoftwareRenderer: false
         ]
 
@@ -254,6 +255,30 @@ public final class ImagePipeline: @unchecked Sendable {
         return finalizeFiniteImage(scaled, fallbackBounds: CGRect(origin: .zero, size: expectedSize))
     }
 
+    /// Renders the image once into a GPU-friendly half-float bitmap so later renders stop re-decoding
+    /// and re-downscaling the full-resolution source (48 MP lanczos on every slider tick).
+    public func materialize(_ image: CIImage) -> CIImage {
+        let extent = image.extent
+        guard !extent.isInfinite, !extent.isEmpty,
+              let cg = ciContext.createCGImage(image, from: extent, format: .RGBAh, colorSpace: workingColorSpace) else {
+            return image
+        }
+        return CIImage(cgImage: cg).transformed(by: CGAffineTransform(translationX: extent.minX, y: extent.minY))
+    }
+
+    /// `renderUIImage` off the main thread, so Home / Edições / Export never block taps and scrolling.
+    public func renderUIImageAsync(
+        source: CIImage,
+        recipe: EditRecipe,
+        maxDimension: CGFloat = 640,
+        cacheKey: String? = nil
+    ) async -> UIImage? {
+        let box = SendableCIImageBox(image: source)
+        return await Task.detached(priority: .userInitiated) { [weak self] in
+            self?.renderUIImage(source: box.image, recipe: recipe, maxDimension: maxDimension, cacheKey: cacheKey)
+        }.value
+    }
+
     /// Renders a thumbnail or preview `UIImage` for Studio cards, Home hero, and Export preview.
     public func renderUIImage(
         source: CIImage,
@@ -301,7 +326,7 @@ public final class ImagePipeline: @unchecked Sendable {
         return await Task.detached(priority: .userInitiated) { [weak self] in
             guard let self else { return [:] }
             return autoreleasepool {
-                let tinyProxy = self.makePreviewProxy(from: box.image, maxLongEdge: thumbnailDimension)
+                let tinyProxy = self.materialize(self.makePreviewProxy(from: box.image, maxLongEdge: thumbnailDimension))
                 var results: [PhotographicStyleID: UIImage] = [:]
                 results.reserveCapacity(styles.count)
 

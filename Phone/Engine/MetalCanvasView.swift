@@ -152,7 +152,8 @@ public struct MetalCanvasView: UIViewRepresentable {
             let masksChanged = incomingMaskLevel != lastMaskLevel || (cachedProxyMasks == nil && view.semanticMasks != nil)
 
             if sourceChanged {
-                cachedProxy = ImagePipeline.shared.makePreviewProxy(from: view.sourceImage, maxLongEdge: 1500)
+                let pipeline = ImagePipeline.shared
+                cachedProxy = pipeline.materialize(pipeline.makePreviewProxy(from: view.sourceImage, maxLongEdge: 1500))
                 lastSourceExtent = view.sourceImage.extent
             }
 

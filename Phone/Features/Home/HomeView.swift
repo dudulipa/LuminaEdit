@@ -400,7 +400,7 @@ public struct HomeView: View {
         let heroCI = await photoService.loadFullResolutionCIImage(for: heroSource)
             ?? MockDataSource.shared.ciImage(for: "alpine_dusk")
 
-        heroPreviewImage = ImagePipeline.shared.renderUIImage(
+        heroPreviewImage = await ImagePipeline.shared.renderUIImageAsync(
             source: heroCI,
             recipe: heroRecipe,
             maxDimension: 900
@@ -411,7 +411,7 @@ public struct HomeView: View {
         for style in featuredStyles {
             var recipe = EditRecipe.neutral
             recipe.applyStyle(style)
-            if let img = ImagePipeline.shared.renderUIImage(
+            if let img = await ImagePipeline.shared.renderUIImageAsync(
                 source: styleSeedCI,
                 recipe: recipe,
                 maxDimension: 260,
@@ -425,7 +425,7 @@ public struct HomeView: View {
         var thumbs: [UUID: UIImage] = [:]
         for project in repository.projects.prefix(4) {
             if let ci = await photoService.loadFullResolutionCIImage(for: project.source),
-               let img = ImagePipeline.shared.renderUIImage(
+               let img = await ImagePipeline.shared.renderUIImageAsync(
                 source: ci,
                 recipe: project.recipe,
                 maxDimension: 420

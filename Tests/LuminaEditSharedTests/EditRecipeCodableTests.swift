@@ -142,7 +142,7 @@ final class EditRecipeCodableTests: XCTestCase {
             // 7 PADRÃO
             .standard,
             // 8...16 AMBIENTE
-            .natural, .vibrant, .luminous, .dramatic, .quiet, .cozy, .ethereal, .mutedBW, .starkBW
+            .vibrant, .natural, .luminous, .dramatic, .quiet, .cozy, .ethereal, .mutedBW, .starkBW
         ]
         XCTAssertEqual(PhotographicStyleID.carouselOrder, expectedOrder)
         XCTAssertEqual(PhotographicStyleID.allCases.count, 16)

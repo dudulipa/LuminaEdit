@@ -150,7 +150,7 @@ public final class PhotoLibraryService {
         switch item.source {
         case .mockAsset(let mockID):
             let ci = MockDataSource.shared.ciImage(for: mockID)
-            return ImagePipeline.shared.renderUIImage(
+            return await ImagePipeline.shared.renderUIImageAsync(
                 source: ci,
                 recipe: .neutral,
                 maxDimension: max(targetSize.width, targetSize.height),
@@ -165,7 +165,7 @@ public final class PhotoLibraryService {
 
         case .importedFile(let fileName):
             guard let ci = ProjectRepository.loadImportedCIImage(fileName: fileName) else { return nil }
-            return ImagePipeline.shared.renderUIImage(source: ci, recipe: .neutral, maxDimension: max(targetSize.width, targetSize.height))
+            return await ImagePipeline.shared.renderUIImageAsync(source: ci, recipe: .neutral, maxDimension: max(targetSize.width, targetSize.height))
         }
     }
 

@@ -46,7 +46,7 @@ struct LuminaOklabStyleUniforms {
 
     float personOffsetX;
     float personOffsetY;
-    float pad2;
+    float midLift;
     float pad3;
 };
 
@@ -174,10 +174,6 @@ kernel void lumina_oklab_style_kernel(
         skinMask = clamp(max(extSkin, extSkin * 0.75f + priorSkin * 0.25f), 0.0f, 1.0f);
     }
 
-    float personMask = (u.hasExternalPersonMask != 0)
-        ? clamp(personMaskTex.read(offsetCoord(gid, u.personOffsetX, u.personOffsetY, personMaskTex.get_width(), personMaskTex.get_height())).r, 0.0f, 1.0f)
-        : skinMask;
-    float backgroundMask = clamp(1.0f - personMask, 0.0f, 1.0f);
 
     float L = lab.x;
     float sdrL = clamp(L, 0.0f, 1.0f);
@@ -204,38 +200,47 @@ kernel void lumina_oklab_style_kernel(
         styledL += u.highlightRoll * 0.35f * highWeight * hdrGuard;
     }
 
+    styledL += u.midLift * midtoneBell;
+
     if (abs(u.skinLumaBias) > 0.001f) {
         styledL += u.skinLumaBias * skinMask * (0.45f + 0.55f * midtoneBell);
     }
 
     // 2. 2D Pad Y-Axis (Tone: -1...+1) perceptual Oklab lightness shaping without clipping highlights
     if (abs(u.styleTone) > 0.001f) {
-        float hdrGuard = 1.0f / (1.0f + hdrHeadroom * 3.0f);
-        // Perceptual exposure + shadow depth modulation in Oklab L
-        float toneDelta = u.styleTone * 0.165f * (0.28f + 0.72f * midtoneBell) * hdrGuard;
-        styledL += toneDelta;
-        if (u.styleTone < 0.0f) {
-            // Negative tone deepens shadow microcontrast organically
-            float deepShadow = pow(1.0f - sdrL, 1.7f);
-            styledL += u.styleTone * 0.065f * deepShadow;
-        }
+        // Shadow/lower-midtone lift (+) or depth (-); zero at black and at white so highlights never clip
+        float oneMinus = 1.0f - sdrL;
+        styledL += u.styleTone * 0.10f * 6.75f * sdrL * oneMinus * oneMinus;
     }
 
+    // Saturated colors keep their lightness (Apple lifts neutrals, not the red dress)
+    float origChroma = sqrt(origLab.y * origLab.y + origLab.z * origLab.z);
+    if (u.monochrome < 0.5f) {
+        styledL = L + (styledL - L) * (1.0f - 0.75f * smoothstep(0.08f, 0.20f, origChroma));
+    }
     styledL = max(styledL, 0.0f);
     lab.x = styledL;
 
     // 3. Color & Monochrome Shaping in Oklab (a, b)
     if (u.monochrome > 0.5f) {
         // Perceptual monochrome using Oklab L with subtle red/skin spectral response for facial legibility
-        float skinWarmLift = clamp(origLab.y * 0.22f + origLab.z * 0.10f, -0.025f, 0.045f) * skinMask;
-        lab.x = max(styledL + skinWarmLift, 0.0f);
-        lab.y = 0.0f;
-        lab.z = 0.0f;
+        // Orange-filter response: warm colors (skin, reds) render brighter
+        float warmLift = clamp(origLab.y * 0.20f + origLab.z * 0.05f, -0.03f, 0.06f);
+        lab.x = max(styledL + warmLift, 0.0f);
+        // Palette 0...0.25 fades color back in; 0.25...0.5 ramps the tone curve; Apple default 0.5 = full B&W
+        float monoTone = clamp(u.stylePalette * 2.0f, 0.0f, 1.0f);
+        float colorKeep = 1.0f - clamp(u.stylePalette * 4.0f, 0.0f, 1.0f);
+        float3 monoLab = float3(mix(origLab.x, lab.x, monoTone), origLab.y * colorKeep, origLab.z * colorKeep);
+        float3 monoRGB = oklabToLinearSRGB(monoLab);
+        monoRGB = select(float3(0.0f), monoRGB, isfinite(monoRGB));
+        outTexture.write(float4(monoRGB, src.a), gid);
+        return;
     } else {
         // Tints fade out at pure black and at white/HDR highlights so clouds and speculars stay neutral
         float endpointGuard = smoothstep(0.0f, 0.12f, sdrL) * (1.0f - smoothstep(0.86f, 1.0f, L));
-        float origC = sqrt(lab.y * lab.y + lab.z * lab.z);
-        float chromaGuard = smoothstep(0.006f, 0.032f, origC); // keep true neutral grays/walls clean
+        float chromaGuard = smoothstep(0.006f, 0.032f, origChroma);
+        // Casts land on neutrals and muted colors; saturated colors keep their hue
+        float satGuard = 1.0f - smoothstep(0.07f, 0.17f, origChroma);
 
         // Family-aware selective Oklab (a, b) shifts:
         // - Undertones (1): prioritize skinMask, leave neutral background/walls clean
@@ -243,9 +248,9 @@ kernel void lumina_oklab_style_kernel(
         float skinWeight = (u.styleFamily == 1)
             ? mix(0.18f * chromaGuard, 1.0f, skinMask)
             : skinMask;
-        float envWeight = (u.styleFamily == 2)
+        float envWeight = satGuard * ((u.styleFamily == 2)
             ? mix(1.0f, 1.0f - u.skinProtection * 0.65f, skinMask)
-            : (0.30f + 0.70f * backgroundMask) * chromaGuard;
+            : 1.0f);
 
         skinWeight *= endpointGuard;
         envWeight *= endpointGuard;
@@ -256,8 +261,8 @@ kernel void lumina_oklab_style_kernel(
         lab.z += u.envShiftB * envWeight * (0.35f + 0.65f * midtoneBell);
 
         // Split-toning (shadows vs highlights) attenuated on skin by skinProtection
-        float shadowWeight = endpointGuard * pow(1.0f - sdrL, 2.1f) * mix(1.0f, 1.0f - u.skinProtection * 0.55f, skinMask);
-        float highWeight = endpointGuard * pow(sdrL, 1.9f) * mix(1.0f, 1.0f - u.skinProtection * 0.45f, skinMask);
+        float shadowWeight = endpointGuard * satGuard * pow(1.0f - sdrL, 2.1f) * mix(1.0f, 1.0f - u.skinProtection * 0.55f, skinMask);
+        float highWeight = endpointGuard * satGuard * pow(sdrL, 1.9f) * mix(1.0f, 1.0f - u.skinProtection * 0.45f, skinMask);
         lab.y += u.shadowTintA * shadowWeight + u.highlightTintA * highWeight;
         lab.z += u.shadowTintB * shadowWeight + u.highlightTintB * highWeight;
 
@@ -435,7 +440,8 @@ kernel void lumina_texture_grain_kernel(
         float hdrAtten = 1.0f / (1.0f + max(luma - 1.0f, 0.0f) * 4.0f);
 
         float aspect = u.fullWidth / max(u.fullHeight, 1.0f);
-        float refFreq = mix(1900.0f, 760.0f, clamp(u.grainSize, 0.0f, 1.0f));
+        // Cell counts across the image height matched to iPhone FILME+GRANULAR captures (visible at phone-screen scale)
+        float refFreq = mix(620.0f, 300.0f, clamp(u.grainSize, 0.0f, 1.0f));
         float2 sampleCoord = uv * float2(refFreq * aspect, refFreq) + float2(u.seed * 73.1f, u.seed * 41.7f);
 
         float organic = valueNoise(sampleCoord) - 0.5f;
@@ -443,7 +449,7 @@ kernel void lumina_texture_grain_kernel(
         float grainSignal = organic * 0.64f + micro * 0.36f;
 
         // Apply in linear light scaled by local signal level for authentic silver-halide organic feel
-        float strength = clamp(u.grainAmount, 0.0f, 1.0f) * 0.14f * midtoneWeight * hdrAtten;
+        float strength = clamp(u.grainAmount, 0.0f, 1.0f) * 0.40f * midtoneWeight * hdrAtten;
         rgb = max(rgb + float3(grainSignal * strength), float3(0.0f));
     }
 

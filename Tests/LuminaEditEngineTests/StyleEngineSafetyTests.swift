@@ -180,4 +180,26 @@ final class StyleEngineSafetyTests: XCTestCase {
             }
         }
     }
+
+    /// Reference-capture behaviour: B&W styles are fully monochrome at their default palette,
+    /// and colour styles move a saturated red far less than a neutral grey.
+    func testMonochromeIsNeutralAndSaturatedColorsKeepLightness() {
+        let red = SIMD4<Float>(0.62, 0.07, 0.05, 1)
+        let grey = SIMD4<Float>(0.18, 0.18, 0.18, 1)
+        let src = makeImage(width: 32, height: 4) { x, _ in x < 16 ? red : grey }
+        let base = render(src, recipe(.standard, texture: .standard))
+        for style in PhotographicStyleID.allCases where style != .standard {
+            let out = render(src, recipe(style, texture: .standard))
+            let r = out.pixels[out.width + 8]
+            let g = out.pixels[out.width + 24]
+            if style.profile.isMonochrome {
+                XCTAssertLessThan(abs(r.x - r.z), 0.01, "\(style.rawValue) leaks colour: \(r)")
+                XCTAssertGreaterThan(luma(r), luma(base.pixels[base.width + 8]), "\(style.rawValue) should brighten reds like an orange filter")
+            } else {
+                let dRed = abs(luma(r) - luma(base.pixels[base.width + 8]))
+                let dGrey = abs(luma(g) - luma(base.pixels[base.width + 24]))
+                XCTAssertLessThanOrEqual(dRed, dGrey + 0.015, "\(style.rawValue) relights saturated red more than grey")
+            }
+        }
+    }
 }
