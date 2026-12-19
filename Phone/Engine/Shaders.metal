@@ -34,8 +34,8 @@ struct LuminaOklabStyleUniforms {
 
     float highlightTintB;
     float skinProtection;
-    float pad0;
-    float pad1;
+    float skyShiftA;          // sky-only Oklab a/b cast (Apple moods recolor the sky: Dramático cyan, Luminoso lilac)
+    float skyShiftB;
 
     // Per-input offsets (output region vs. each input region, Metal y-down): Core Image may hand
     // a processor kernel inputs larger than the ROI, so reading at `gid` misaligns tiles.
@@ -47,7 +47,7 @@ struct LuminaOklabStyleUniforms {
     float personOffsetX;
     float personOffsetY;
     float midLift;
-    float pad3;
+    float skyLift;            // sky-only lightness lift
 };
 
 struct LuminaTextureGrainUniforms {
@@ -140,6 +140,14 @@ static inline float oklabSkinPrior(float3 lab) {
     return clamp(hueMask * chromaMask * lumaMask, 0.0f, 1.0f);
 }
 
+/// Blue-sky prior in Oklab (blue/cyan hue, light, not white/HDR), used for the sky-only style casts.
+static inline float oklabSkyPrior(float3 lab) {
+    float chroma = sqrt(lab.y * lab.y + lab.z * lab.z);
+    float hue = atan2(lab.z, lab.y);
+    float hueMask = smoothstep(-2.75f, -2.45f, hue) * (1.0f - smoothstep(-1.35f, -1.05f, hue));
+    return hueMask * smoothstep(0.012f, 0.03f, chroma) * smoothstep(0.5f, 0.65f, lab.x) * (1.0f - smoothstep(0.97f, 1.05f, lab.x));
+}
+
 // MARK: - Layer 3: Perceptual Oklab Selective Color & 16-Style Engine
 
 kernel void lumina_oklab_style_kernel(
@@ -202,6 +210,9 @@ kernel void lumina_oklab_style_kernel(
 
     styledL += u.midLift * midtoneBell;
 
+    float skyMask = oklabSkyPrior(origLab);
+    styledL += u.skyLift * skyMask;
+
     if (abs(u.skinLumaBias) > 0.001f) {
         styledL += u.skinLumaBias * skinMask * (0.45f + 0.55f * midtoneBell);
     }
@@ -259,6 +270,9 @@ kernel void lumina_oklab_style_kernel(
 
         lab.y += u.envShiftA * envWeight * (0.35f + 0.65f * midtoneBell);
         lab.z += u.envShiftB * envWeight * (0.35f + 0.65f * midtoneBell);
+
+        lab.y += u.skyShiftA * skyMask;
+        lab.z += u.skyShiftB * skyMask;
 
         // Split-toning (shadows vs highlights) attenuated on skin by skinProtection
         float shadowWeight = endpointGuard * satGuard * pow(1.0f - sdrL, 2.1f) * mix(1.0f, 1.0f - u.skinProtection * 0.55f, skinMask);

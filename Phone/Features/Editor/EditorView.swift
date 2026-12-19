@@ -184,6 +184,8 @@ public struct EditorView: View {
             bottomToolWorkspace
         }
         .background(palette.canvasViewport.ignoresSafeArea())
+        // Photos hides the status bar while editing; with it visible, time/battery sat on top of Cancelar/OK and ate the taps
+        .statusBarHidden(true)
         .sheet(isPresented: $showExportSheet) {
             ExportSheet(project: project, payload: ingestedPayload, recipe: recipe)
                 .environment(theme)

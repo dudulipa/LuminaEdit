@@ -330,37 +330,43 @@ public final class ImagePipeline: @unchecked Sendable {
         return await Task.detached(priority: .userInitiated) { [weak self] in
             guard let self else { return [:] }
             return autoreleasepool {
-                let tinyProxy = self.materialize(self.makePreviewProxy(from: box.image, maxLongEdge: thumbnailDimension))
                 var results: [PhotographicStyleID: UIImage] = [:]
                 results.reserveCapacity(styles.count)
-
+                func key(_ style: PhotographicStyleID) -> String {
+                    "style3_look_carousel_\(sourceKey)_\(style.rawValue)_\(Int(thumbnailDimension))"
+                }
                 for style in styles {
-                    let cacheKey = "style3_oklab_carousel_\(sourceKey)_\(style.rawValue)_\(Int(thumbnailDimension))"
-                    if let cached = self.previewCache.object(forKey: cacheKey as NSString) {
+                    if let cached = self.previewCache.object(forKey: key(style) as NSString) {
                         results[style] = cached
-                        continue
                     }
+                }
+                guard results.count < styles.count else { return results }
 
-                    var styleRecipe = baseRecipe
-                    styleRecipe.applyStyle(style)
-                    // Keep thumbnails crisp and fast while faithfully displaying the Oklab color grading of each style
-                    styleRecipe.textureMode = .standard
-                    styleRecipe.textureIntensity = 0.0
-                    styleRecipe.isGrainEnabled = false
+                // Like Photos, thumbnails are not the photo with each style applied: one square crop of the
+                // unstyled photo is drawn as a pale monochrome washed with the style's signature color.
+                let tinyProxy = self.materialize(self.makePreviewProxy(from: box.image, maxLongEdge: thumbnailDimension * 1.4))
+                var plain = baseRecipe
+                plain.applyStyle(.standard)
+                plain.textureMode = .standard
+                plain.textureIntensity = 0.0
+                plain.isGrainEnabled = false
+                let base = self.renderCIImage(source: tinyProxy, recipe: plain, masks: nil, applyGeometry: true, includeMetalPost: false)
+                let ext = base.extent
+                guard !ext.isInfinite, !ext.isEmpty, let srgb = CGColorSpace(name: CGColorSpace.sRGB) else { return results }
+                let side = min(ext.width, ext.height)
+                let square = CGRect(x: ext.midX - side / 2, y: ext.midY - side / 2, width: side, height: side).integral
+                let w = Int(square.width), h = Int(square.height)
+                var pixels = [UInt8](repeating: 0, count: w * h * 4)
+                self.ciContext.render(base, toBitmap: &pixels, rowBytes: w * 4, bounds: square, format: .RGBA8, colorSpace: srgb)
 
-                    let processed = self.renderCIImage(
-                        source: tinyProxy,
-                        recipe: styleRecipe,
-                        masks: nil,
-                        applyGeometry: true,
-                        includeMetalPost: true,
-                        seed: 2.0
-                    )
-                    let rect = processed.extent
-                    guard !rect.isInfinite, !rect.isEmpty else { continue }
-                    if let cgImage = self.ciContext.createCGImage(processed, from: rect, format: .RGBA8, colorSpace: self.displayColorSpace) {
+                for style in styles where results[style] == nil {
+                    let styled = Data(style.thumbnailLook.render(rgba: pixels, width: w, height: h))
+                    if let provider = CGDataProvider(data: styled as CFData),
+                       let cgImage = CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4,
+                                             space: srgb, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                                             provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent) {
                         let uiImage = UIImage(cgImage: cgImage)
-                        self.previewCache.setObject(uiImage, forKey: cacheKey as NSString)
+                        self.previewCache.setObject(uiImage, forKey: key(style) as NSString)
                         results[style] = uiImage
                     }
                 }

@@ -339,8 +339,8 @@ public struct LuminaMetrics: Sendable {
     public let gridGap: CGFloat = 2
 
     /// Photographic Styles 3 exact calibrated dimensions (matching iPhone 18 Pro / iOS 27).
-    public let styleThumbWidth: CGFloat = 50
-    public let styleThumbHeight: CGFloat = 56
+    public let styleThumbWidth: CGFloat = 52
+    public let styleThumbHeight: CGFloat = 50
     public let styleThumbRadius: CGFloat = 10
     public let styleDotSize: CGFloat = 4
     public let styleDividerWidth: CGFloat = 2

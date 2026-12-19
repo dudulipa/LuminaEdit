@@ -33,8 +33,8 @@ private struct LuminaOklabStyleUniforms {
 
     var highlightTintB: Float
     var skinProtection: Float
-    var pad0: Float
-    var pad1: Float
+    var skyShiftA: Float
+    var skyShiftB: Float
 
     var inOffsetX: Float
     var inOffsetY: Float
@@ -44,7 +44,7 @@ private struct LuminaOklabStyleUniforms {
     var personOffsetX: Float
     var personOffsetY: Float
     var midLift: Float
-    var pad3: Float
+    var skyLift: Float
 }
 
 /// Offset from the output region to an input region in Metal's y-down texel space.
@@ -189,8 +189,8 @@ final class LuminaOklabStyleProcessorKernel: CIImageProcessorKernel {
             highlightTintA: Float(profile.oklabHighlightTintA),
             highlightTintB: Float(profile.oklabHighlightTintB),
             skinProtection: Float(profile.skinProtection),
-            pad0: 0,
-            pad1: 0,
+            skyShiftA: Float(profile.oklabSkyShiftA),
+            skyShiftB: Float(profile.oklabSkyShiftB),
             inOffsetX: inOff.x,
             inOffsetY: inOff.y,
             skinOffsetX: skinOff.x,
@@ -198,7 +198,7 @@ final class LuminaOklabStyleProcessorKernel: CIImageProcessorKernel {
             personOffsetX: personOff.x,
             personOffsetY: personOff.y,
             midLift: Float(profile.oklabMidLift),
-            pad3: 0
+            skyLift: Float(profile.oklabSkyLift)
         )
 
         guard let encoder = cmdBuf.makeComputeCommandEncoder() else { return }

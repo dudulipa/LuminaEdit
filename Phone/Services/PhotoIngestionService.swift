@@ -136,13 +136,11 @@ public enum PhotoIngestionService {
             }
         }
 
-        // HEIC / JPEG path with Adaptive HDR (ISO 21496-1) expansion + EXIF orientation applied natively
-        let hdrOptions: [CIImageOption: Any] = [
-            .expandToHDR: true,
-            .applyOrientationProperty: true
-        ]
-        guard let baseImage = CIImage(data: data, options: hdrOptions)
-            ?? CIImage(data: data, options: [.applyOrientationProperty: true]) else {
+        // HEIC / JPEG path: the SDR base image, EXIF orientation applied natively. Like Photos, styles are applied
+        // to the SDR rendition and the ISO 21496-1 gain map stays separate (re-attached on HEIC export).
+        // Expanding to HDR here brightened every photo ~0.7 EV, clipped skies to white so the style casts never
+        // reached them, and applied the HDR boost twice on export (expanded base + original gain map).
+        guard let baseImage = CIImage(data: data, options: [.applyOrientationProperty: true]) else {
             return nil
         }
 
