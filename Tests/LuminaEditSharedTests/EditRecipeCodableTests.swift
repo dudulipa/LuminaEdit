@@ -152,7 +152,7 @@ final class EditRecipeCodableTests: XCTestCase {
         let expectedNames: [String] = [
             "ROSA FRIO", "NEUTRO", "LUMINOSO", "OURO ROSA", "DOURADO", "ÂMBAR",
             "PADRÃO",
-            "NATURAL", "VIBRANTE", "LUMINOSO", "DRAMÁTICO", "DISCRETO", "ACONCHEGANTE", "ETÉREO", "P&B SUAVE", "P&B INTENSO"
+            "VIBRANTE", "NATURAL", "LUMINOSO", "DRAMÁTICO", "DISCRETO", "ACONCHEGANTE", "ETÉREO", "P&B SUAVE", "P&B INTENSO"
         ]
         XCTAssertEqual(PhotographicStyleID.carouselOrder.map(\.profile.uppercaseLabel), expectedNames)
 
