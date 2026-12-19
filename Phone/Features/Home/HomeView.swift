@@ -47,8 +47,7 @@ public struct HomeView: View {
         .onChange(of: pickerItem) { _, newItem in
             guard let newItem else { return }
             Task {
-                if let data = try? await newItem.loadTransferable(type: Data.self),
-                   let doc = repository.importPickedImageData(data, suggestedTitle: "Foto da Fototeca") {
+                if let doc = await PhotoIngestionService.importPickerItem(newItem, into: repository, suggestedTitle: "Foto da Fototeca") {
                     onOpenProject(doc, .styles)
                 }
                 pickerItem = nil

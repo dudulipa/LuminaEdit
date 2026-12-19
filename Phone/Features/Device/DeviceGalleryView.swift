@@ -81,8 +81,7 @@ public struct DeviceGalleryView: View {
         .onChange(of: pickerItem) { _, newItem in
             guard let newItem else { return }
             Task {
-                if let data = try? await newItem.loadTransferable(type: Data.self),
-                   let doc = repository.importPickedImageData(data, suggestedTitle: "Foto Selecionada") {
+                if let doc = await PhotoIngestionService.importPickerItem(newItem, into: repository, suggestedTitle: "Foto Selecionada") {
                     onOpenProject(doc)
                 }
                 pickerItem = nil

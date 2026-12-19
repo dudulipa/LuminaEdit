@@ -4,7 +4,7 @@ import UIKit
 import Observation
 import LuminaEditShared
 
-/// Non-destructive local storage for Projects and imported images.
+/// Non-destructive local storage for Projects and imported intact original image files.
 /// Uses versioned JSON envelopes so weekly sideloading over-the-top via `xtool` preserves all user data.
 @MainActor
 @Observable
@@ -40,6 +40,10 @@ public final class ProjectRepository {
 
     private static var importedImagesDirectory: URL {
         rootDirectory.appendingPathComponent("ImportedImages", isDirectory: true)
+    }
+
+    public static func importedFileURL(fileName: String) -> URL {
+        importedImagesDirectory.appendingPathComponent(fileName)
     }
 
     private func ensureDirectories() {
@@ -138,7 +142,6 @@ public final class ProjectRepository {
     public func pasteCopiedRecipe(to projectID: UUID) {
         guard let recipe = copiedRecipe,
               let idx = projects.firstIndex(where: { $0.id == projectID }) else { return }
-        // Preserve target project's geometry while pasting photographic look
         var merged = recipe
         merged.cropRect = projects[idx].recipe.cropRect
         merged.quarterTurns = projects[idx].recipe.quarterTurns
@@ -152,32 +155,36 @@ public final class ProjectRepository {
         persistProjects()
     }
 
-    // MARK: - Imported Image Storage (PhotosPicker)
+    // MARK: - Lossless Original File Storage (`FileRepresentation`)
 
-    public func importPickedImageData(_ data: Data, suggestedTitle: String = "Foto Importada") -> ProjectDocument? {
-        guard let uiImage = UIImage(data: data) else { return nil }
-        let width = Int(uiImage.size.width * uiImage.scale)
-        let height = Int(uiImage.size.height * uiImage.scale)
+    /// Copies the untouched original image file (HEIC/DNG/JPEG) into local storage preserving
+    /// Display P3, MakerApple metadata, HDR gain maps, and auxiliary segmentation mattes.
+    public func importOriginalFile(at sourceURL: URL, suggestedTitle: String = "Foto Importada") -> ProjectDocument? {
+        let dims = PhotoIngestionService.readOrientedPixelDimensions(at: sourceURL) ?? (4032, 3024)
 
         if useMockData {
             return openOrCreateProject(
                 title: suggestedTitle,
                 source: .mockAsset(id: "alpine_dusk"),
-                pixelWidth: max(width, 1),
-                pixelHeight: max(height, 1)
+                pixelWidth: dims.width,
+                pixelHeight: dims.height
             )
         }
 
         ensureDirectories()
-        let fileName = "img_\(UUID().uuidString).dat"
-        let destination = Self.importedImagesDirectory.appendingPathComponent(fileName)
+        let ext = sourceURL.pathExtension.isEmpty ? "heic" : sourceURL.pathExtension.lowercased()
+        let fileName = "img_\(UUID().uuidString).\(ext)"
+        let destination = Self.importedFileURL(fileName: fileName)
         do {
-            try data.write(to: destination, options: .atomic)
+            if FileManager.default.fileExists(atPath: destination.path) {
+                try FileManager.default.removeItem(at: destination)
+            }
+            try FileManager.default.copyItem(at: sourceURL, to: destination)
             return openOrCreateProject(
                 title: suggestedTitle,
                 source: .importedFile(fileName: fileName),
-                pixelWidth: max(width, 1),
-                pixelHeight: max(height, 1)
+                pixelWidth: dims.width,
+                pixelHeight: dims.height
             )
         } catch {
             return nil
@@ -185,8 +192,7 @@ public final class ProjectRepository {
     }
 
     public static func loadImportedCIImage(fileName: String) -> CIImage? {
-        let url = importedImagesDirectory.appendingPathComponent(fileName)
-        guard let data = try? Data(contentsOf: url) else { return nil }
-        return CIImage(data: data, options: [.applyOrientationProperty: true])
+        let url = importedFileURL(fileName: fileName)
+        return PhotoIngestionService.loadPayload(from: url)?.ciImage
     }
 }

@@ -2,14 +2,15 @@ import SwiftUI
 import UIKit
 import LuminaEditShared
 
-/// Compact iOS 26 Liquid Glass export sheet with zero-OOM background direct-to-file rendering.
+/// Clean, compact iOS 26 Liquid Glass Export Sheet (`HEIC | JPEG`) backed by `ExportService`
+/// with memory-bounded tiled 48MP rendering, HDR gain map & matte preservation, and direct-to-Photos saving.
 public struct ExportSheet: View {
     @Environment(ThemeManager.self) private var theme
     @Environment(PhotoLibraryService.self) private var photoService
     @Environment(\.dismiss) private var dismiss
 
     let project: ProjectDocument
-    let sourceImage: CIImage?
+    let payload: IngestedPhotoPayload?
     let recipe: EditRecipe
 
     @State private var selectedFormat: ExportFormat = .heic
@@ -26,9 +27,9 @@ public struct ExportSheet: View {
 
     private let fixedExportQuality: Double = 0.94
 
-    public init(project: ProjectDocument, sourceImage: CIImage?, recipe: EditRecipe) {
+    public init(project: ProjectDocument, payload: IngestedPhotoPayload?, recipe: EditRecipe) {
         self.project = project
-        self.sourceImage = sourceImage
+        self.payload = payload
         self.recipe = recipe
     }
 
@@ -38,12 +39,17 @@ public struct ExportSheet: View {
         return copy
     }
 
+    private func resolvedPayload() -> IngestedPhotoPayload {
+        if let payload { return payload }
+        return IngestedPhotoPayload(ciImage: MockDataSource.shared.ciImage(for: "alpine_dusk"))
+    }
+
     public var body: some View {
         let palette = theme.palette
         let metrics = theme.metrics
 
         VStack(spacing: metrics.spacingMD) {
-            // Compact header: thumbnail + final resolution & selected format + close button
+            // Compact header: thumbnail + final resolution & format + close orb
             HStack(spacing: metrics.spacingSM) {
                 Group {
                     if let previewImage {
@@ -79,17 +85,23 @@ public struct ExportSheet: View {
                         Text(selectedFormat.displayName)
                             .font(theme.typography.captionEmphasized)
                             .foregroundStyle(palette.textSecondary)
+
+                        if payload?.isHDR == true && selectedFormat == .heic {
+                            Text("· HDR")
+                                .font(theme.typography.captionEmphasized)
+                                .foregroundStyle(palette.accent)
+                        }
                     }
                 }
 
-                Spacer(minLength: 8)
+                Spacer(minLength: metrics.spacingXS)
 
                 Button {
                     Haptics.lightTap()
                     dismiss()
                 } label: {
                     Image(systemName: "xmark")
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(theme.typography.iconSmall)
                         .foregroundStyle(palette.textSecondary)
                         .frame(width: 32, height: 32)
                         .contentShape(Circle())
@@ -99,8 +111,8 @@ public struct ExportSheet: View {
                 .accessibilityLabel("Fechar exportação")
             }
 
-            // Single-line compact segmented Liquid Glass selector: HEIC | JPEG
-            HStack(spacing: 4) {
+            // Segmented Liquid Glass format selector: HEIC | JPEG
+            HStack(spacing: metrics.spacingXXS) {
                 ForEach(ExportFormat.allCases) { format in
                     let isSelected = (selectedFormat == format)
                     Button {
@@ -120,7 +132,8 @@ public struct ExportSheet: View {
                             .background {
                                 if isSelected {
                                     Capsule()
-                                        .fill(palette.glassSelectionFill)
+                                        .fill(palette.segmentedSelectedFill)
+                                        .shadow(color: palette.shadowSoft.opacity(0.35), radius: 2, y: 1)
                                         .matchedGeometryEffect(id: "exportFormatPill", in: formatNamespace)
                                 }
                             }
@@ -141,22 +154,22 @@ public struct ExportSheet: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
 
-            // Primary 1-tap action + Secondary Liquid Glass Share action
+            // Primary 1-tap Save to Photos + Secondary Share action
             VStack(spacing: 10) {
                 Button {
                     Task { await performSaveToPhotos() }
                 } label: {
-                    HStack(spacing: 8) {
+                    HStack(spacing: metrics.spacingXS) {
                         if isSaving {
                             ProgressView()
-                                .tint(palette.textOnAccent)
+                                .tint(palette.confirmPillText)
                         } else if savedSuccess {
                             Image(systemName: "checkmark.circle.fill")
-                                .font(.system(size: 17, weight: .semibold))
+                                .font(theme.typography.iconOrb)
                                 .transition(.scale.combined(with: .opacity))
                         } else {
                             Image(systemName: "square.and.arrow.down")
-                                .font(.system(size: 15, weight: .semibold))
+                                .font(theme.typography.iconMedium)
                         }
 
                         Text(
@@ -166,11 +179,11 @@ public struct ExportSheet: View {
                         )
                         .font(theme.typography.bodyEmphasized)
                     }
-                    .foregroundStyle(savedSuccess ? Color.white : palette.textOnAccent)
+                    .foregroundStyle(savedSuccess ? palette.textOnPhoto : palette.confirmPillText)
                     .frame(maxWidth: .infinity)
                     .frame(height: 50)
                     .background(
-                        Capsule().fill(savedSuccess ? palette.positive : palette.accent)
+                        Capsule().fill(savedSuccess ? palette.positive : palette.confirmPillFill)
                     )
                     .animation(.spring(response: 0.34, dampingFraction: 0.82), value: savedSuccess)
                 }
@@ -180,13 +193,13 @@ public struct ExportSheet: View {
                 Button {
                     Task { await performShareSheet() }
                 } label: {
-                    HStack(spacing: 8) {
+                    HStack(spacing: metrics.spacingXS) {
                         if isPreparingShare {
                             ProgressView()
                                 .tint(palette.textPrimary)
                         } else {
                             Image(systemName: "square.and.arrow.up")
-                                .font(.system(size: 15, weight: .medium))
+                                .font(theme.typography.iconMedium)
                         }
                         Text(isPreparingShare ? "Preparando arquivo…" : "Compartilhar…")
                             .font(theme.typography.bodyEmphasized)
@@ -206,8 +219,12 @@ public struct ExportSheet: View {
         .padding(.bottom, metrics.spacingMD)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .task {
-            let ci = sourceImage ?? MockDataSource.shared.ciImage(for: "alpine_dusk")
-            previewImage = ImagePipeline.shared.renderUIImage(source: ci, recipe: recipe, maxDimension: 220)
+            let activePayload = resolvedPayload()
+            previewImage = ImagePipeline.shared.renderUIImage(
+                source: activePayload.ciImage,
+                recipe: recipe,
+                maxDimension: 220
+            )
         }
         .onDisappear {
             cleanupCachedShareFile()
@@ -241,13 +258,14 @@ public struct ExportSheet: View {
             isSaving = false
         }
 
-        let ci = sourceImage ?? MockDataSource.shared.ciImage(for: "alpine_dusk")
+        let activePayload = resolvedPayload()
         let format = selectedFormat
 
         do {
-            let tempURL = try await ImagePipeline.shared.exportToTemporaryFileAsync(
-                source: ci,
+            let tempURL = try await ExportService.exportToTemporaryFileAsync(
+                payload: activePayload,
                 recipe: recipe,
+                cacheKey: project.id.uuidString,
                 format: format,
                 quality: fixedExportQuality,
                 filePrefix: project.title
@@ -289,13 +307,14 @@ public struct ExportSheet: View {
 
         cleanupCachedShareFile()
 
-        let ci = sourceImage ?? MockDataSource.shared.ciImage(for: "alpine_dusk")
+        let activePayload = resolvedPayload()
         let format = selectedFormat
 
         do {
-            let tempURL = try await ImagePipeline.shared.exportToTemporaryFileAsync(
-                source: ci,
+            let tempURL = try await ExportService.exportToTemporaryFileAsync(
+                payload: activePayload,
                 recipe: recipe,
+                cacheKey: project.id.uuidString,
                 format: format,
                 quality: fixedExportQuality,
                 filePrefix: project.title

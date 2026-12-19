@@ -1,20 +1,252 @@
 #include <metal_stdlib>
 using namespace metal;
 
-struct LuminaPostUniforms {
-    float styleTone;          // -1.0 ... +1.0
-    float styleColor;         // -1.0 ... +1.0 (0 when monochrome)
-    float stylePalette;       // 0.0 ... 1.0
-    float vignette;           // -1.0 ... +1.0
-    float grainAmount;        // 0.0 ... 1.0 (combined independent Grain toggle + detail slider)
-    float grainSize;          // 0.0 ... 1.0
-    int textureMode;          // 0: standard, 1: softSkin, 2: glow, 3: film
-    float textureIntensity;   // 0.0 ... 1.0
-    float seed;               // deterministic photo seed
-    float shadowWarmth;       // split-tone shadow shift
-    float highlightWarmth;    // split-tone highlight shift
-    float monochrome;         // 0.0 color, 1.0 monochrome
+// MARK: - Uniform Structs (Byte-for-Byte Aligned with Swift)
+
+struct LuminaOklabStyleUniforms {
+    // 2D Pad & Palette controls
+    float styleTone;          // -1.0 ... +1.0 (UI -50...+50)
+    float styleColor;         // -1.0 ... +1.0 (UI -50...+50, 0 when monochrome)
+    float stylePalette;       //  0.0 ... +1.0 (UI 0...100)
+    float monochrome;         //  0.0 color, 1.0 monochrome
+
+    // Style taxonomy: 0 = standard, 1 = undertone (skin-focused), 2 = mood (environment-focused)
+    int styleFamily;
+    int hasExternalSkinMask;
+    int hasExternalPersonMask;
+    int reserved0;
+
+    // Calibrated Oklab (D65) style profile
+    float skinShiftA;
+    float skinShiftB;
+    float skinLumaBias;
+    float envShiftA;
+
+    float envShiftB;
+    float chromaScale;
+    float midtoneContrast;
+    float blackLift;
+
+    float highlightRoll;
+    float shadowTintA;
+    float shadowTintB;
+    float highlightTintA;
+
+    float highlightTintB;
+    float skinProtection;
+    float pad0;
+    float pad1;
 };
+
+struct LuminaTextureGrainUniforms {
+    int textureMode;          // 0: standard, 1: softSkin, 2: glow (handled in linear CI), 3: film
+    float textureIntensity;   // 0.0 ... 1.0
+    float grainAmount;        // 0.0 ... 1.0
+    float grainSize;          // 0.0 ... 1.0
+
+    float vignette;           // -1.0 ... +1.0
+    float seed;               // deterministic photo seed
+    float monochrome;         // 0.0 color, 1.0 monochrome
+    int hasExternalSkinMask;
+
+    // Full-image & tile geometry for seamless tiled 48MP export
+    float fullWidth;
+    float fullHeight;
+    float tileOriginX;
+    float tileOriginY;
+
+    float inputOffsetX;       // output.region.origin.x - input.region.origin.x
+    float inputOffsetY;       // output.region.origin.y - input.region.origin.y
+    float resStep;            // resolution-proportional filter radius scale
+    float pad0;
+};
+
+// MARK: - Perceptual Oklab (D65) Color Space Conversions (HDR & Extended Display P3 Safe)
+
+static inline float signedCbrt(float x) {
+    return (x >= 0.0f) ? pow(max(x, 0.0f), 1.0f / 3.0f) : -pow(max(-x, 0.0f), 1.0f / 3.0f);
+}
+
+static inline float3 linearSRGBToOklab(float3 c) {
+    float l = 0.4122214708f * c.r + 0.5363325363f * c.g + 0.0514459929f * c.b;
+    float m = 0.2119034982f * c.r + 0.6806995451f * c.g + 0.1073969566f * c.b;
+    float s = 0.0883024619f * c.r + 0.2817188376f * c.g + 0.6299787005f * c.b;
+
+    float l_ = signedCbrt(l);
+    float m_ = signedCbrt(m);
+    float s_ = signedCbrt(s);
+
+    return float3(
+        0.2104542553f * l_ + 0.7936177850f * m_ - 0.0040720468f * s_,
+        1.9779984951f * l_ - 2.4285922050f * m_ + 0.4505937099f * s_,
+        0.0259040371f * l_ + 0.7827717662f * m_ - 0.8086757660f * s_
+    );
+}
+
+static inline float3 oklabToLinearSRGB(float3 lab) {
+    float l_ = lab.x + 0.3963377774f * lab.y + 0.2158037573f * lab.z;
+    float m_ = lab.x - 0.1055613458f * lab.y - 0.0638541728f * lab.z;
+    float s_ = lab.x - 0.0894841775f * lab.y - 1.2914855480f * lab.z;
+
+    float l = l_ * l_ * l_;
+    float m = m_ * m_ * m_;
+    float s = s_ * s_ * s_;
+
+    return float3(
+        +4.0767416621f * l - 3.3077115913f * m + 0.2309699292f * s,
+        -1.2684380046f * l + 2.6097574011f * m - 0.3413193965f * s,
+        -0.0041960863f * l - 0.7034186147f * m + 1.7076147010f * s
+    );
+}
+
+/// Smooth perceptual skin-tone prior in Oklab (D65) used when no semantic segmentation matte is present.
+static inline float oklabSkinPrior(float3 lab) {
+    float chroma = sqrt(lab.y * lab.y + lab.z * lab.z);
+    float hue = atan2(lab.z, lab.y); // Human skin tones span roughly [0.35, 1.18] rad in Oklab
+    float hueMask = smoothstep(0.24f, 0.48f, hue) * (1.0f - smoothstep(1.06f, 1.32f, hue));
+    float chromaMask = smoothstep(0.018f, 0.042f, chroma) * (1.0f - smoothstep(0.145f, 0.215f, chroma));
+    float lumaMask = smoothstep(0.20f, 0.34f, lab.x) * (1.0f - smoothstep(0.88f, 0.98f, lab.x));
+    return clamp(hueMask * chromaMask * lumaMask, 0.0f, 1.0f);
+}
+
+// MARK: - Layer 3: Perceptual Oklab Selective Color & 16-Style Engine
+
+kernel void lumina_oklab_style_kernel(
+    texture2d<float, access::read> inTexture [[texture(0)]],
+    texture2d<float, access::read> skinMaskTex [[texture(1)]],
+    texture2d<float, access::read> personMaskTex [[texture(2)]],
+    texture2d<float, access::write> outTexture [[texture(3)]],
+    constant LuminaOklabStyleUniforms& u [[buffer(0)]],
+    uint2 gid [[thread_position_in_grid]]
+) {
+    uint width = outTexture.get_width();
+    uint height = outTexture.get_height();
+    if (gid.x >= width || gid.y >= height) {
+        return;
+    }
+
+    float4 src = inTexture.read(gid);
+    float3 linRGB = src.rgb;
+
+    // Preserve HDR headroom (> 1.0) gracefully while shaping the perceptual SDR/midtone range
+    float maxChan = max(max(linRGB.r, linRGB.g), linRGB.b);
+    float hdrHeadroom = max(maxChan - 1.0f, 0.0f);
+
+    float3 origLab = linearSRGBToOklab(linRGB);
+    float3 lab = origLab;
+
+    // Semantic masks (Level 1 native matte / Level 2 Vision+Face / Oklab prior fallback)
+    float priorSkin = oklabSkinPrior(origLab);
+    float skinMask = priorSkin;
+    if (u.hasExternalSkinMask != 0) {
+        float extSkin = clamp(skinMaskTex.read(gid).r, 0.0f, 1.0f);
+        skinMask = clamp(max(extSkin, extSkin * 0.75f + priorSkin * 0.25f), 0.0f, 1.0f);
+    }
+
+    float personMask = (u.hasExternalPersonMask != 0)
+        ? clamp(personMaskTex.read(gid).r, 0.0f, 1.0f)
+        : skinMask;
+    float backgroundMask = clamp(1.0f - personMask, 0.0f, 1.0f);
+
+    float L = lab.x;
+    float sdrL = clamp(L, 0.0f, 1.0f);
+    float midtoneBell = clamp(4.0f * sdrL * (1.0f - sdrL), 0.0f, 1.0f);
+
+    // 1. Style Profile Luma Curve (black toe lift, midtone S-curve contrast, highlight rolloff, skin luma lift)
+    float styledL = L;
+    if (abs(u.midtoneContrast) > 0.001f) {
+        float sCurve = sdrL * sdrL * (3.0f - 2.0f * sdrL);
+        float contrastMask = mix(1.0f, 1.0f - u.skinProtection * 0.45f, skinMask);
+        float delta = (sCurve - sdrL) * u.midtoneContrast * 0.85f * contrastMask;
+        styledL += delta;
+    }
+
+    if (abs(u.blackLift) > 0.001f) {
+        float toeWeight = pow(1.0f - sdrL, 2.4f);
+        styledL += u.blackLift * toeWeight;
+    }
+
+    if (abs(u.highlightRoll) > 0.001f) {
+        float highWeight = pow(sdrL, 2.2f);
+        // Protect HDR highlights above 1.0 from hard clipping
+        float hdrGuard = 1.0f / (1.0f + hdrHeadroom * 2.5f);
+        styledL += u.highlightRoll * 0.35f * highWeight * hdrGuard;
+    }
+
+    if (abs(u.skinLumaBias) > 0.001f) {
+        styledL += u.skinLumaBias * skinMask * (0.45f + 0.55f * midtoneBell);
+    }
+
+    // 2. 2D Pad Y-Axis (Tone: -1...+1) perceptual Oklab lightness shaping without clipping highlights
+    if (abs(u.styleTone) > 0.001f) {
+        float hdrGuard = 1.0f / (1.0f + hdrHeadroom * 3.0f);
+        // Perceptual exposure + shadow depth modulation in Oklab L
+        float toneDelta = u.styleTone * 0.165f * (0.28f + 0.72f * midtoneBell) * hdrGuard;
+        styledL += toneDelta;
+        if (u.styleTone < 0.0f) {
+            // Negative tone deepens shadow microcontrast organically
+            float deepShadow = pow(1.0f - sdrL, 1.7f);
+            styledL += u.styleTone * 0.065f * deepShadow;
+        }
+    }
+
+    styledL = max(styledL, 0.0f);
+    lab.x = styledL;
+
+    // 3. Color & Monochrome Shaping in Oklab (a, b)
+    if (u.monochrome > 0.5f) {
+        // Perceptual monochrome using Oklab L with subtle red/skin spectral response for facial legibility
+        float skinWarmLift = clamp(origLab.y * 0.22f + origLab.z * 0.10f, -0.025f, 0.045f) * skinMask;
+        lab.x = max(styledL + skinWarmLift, 0.0f);
+        lab.y = 0.0f;
+        lab.z = 0.0f;
+    } else {
+        float origC = sqrt(lab.y * lab.y + lab.z * lab.z);
+        float chromaGuard = smoothstep(0.006f, 0.032f, origC); // keep true neutral grays/walls clean
+
+        // Family-aware selective Oklab (a, b) shifts:
+        // - Undertones (1): prioritize skinMask, leave neutral background/walls clean
+        // - Moods (2): stylize environment & background while skinProtection keeps faces natural
+        float skinWeight = (u.styleFamily == 1)
+            ? mix(0.18f * chromaGuard, 1.0f, skinMask)
+            : skinMask;
+        float envWeight = (u.styleFamily == 2)
+            ? mix(1.0f, 1.0f - u.skinProtection * 0.65f, skinMask)
+            : (0.30f + 0.70f * backgroundMask) * chromaGuard;
+
+        lab.y += u.skinShiftA * skinWeight * (0.45f + 0.55f * midtoneBell);
+        lab.z += u.skinShiftB * skinWeight * (0.45f + 0.55f * midtoneBell);
+
+        lab.y += u.envShiftA * envWeight * (0.35f + 0.65f * midtoneBell);
+        lab.z += u.envShiftB * envWeight * (0.35f + 0.65f * midtoneBell);
+
+        // Split-toning (shadows vs highlights) attenuated on skin by skinProtection
+        float shadowWeight = pow(1.0f - sdrL, 2.1f) * mix(1.0f, 1.0f - u.skinProtection * 0.55f, skinMask);
+        float highWeight = pow(sdrL, 1.9f) * mix(1.0f, 1.0f - u.skinProtection * 0.45f, skinMask);
+        lab.y += u.shadowTintA * shadowWeight + u.highlightTintA * highWeight;
+        lab.z += u.shadowTintB * shadowWeight + u.highlightTintB * highWeight;
+
+        // Perceptual chroma scaling (style base + 2D Pad X-axis `styleColor`) preserving hue h & lightness L
+        float baseChromaMult = mix(u.chromaScale, 1.0f + (u.chromaScale - 1.0f) * (1.0f - u.skinProtection * 0.60f), skinMask);
+        float padSkinDamp = mix(1.0f, 0.52f, skinMask);
+        float padChromaMult = clamp(1.0f + u.styleColor * 0.52f * padSkinDamp, 0.15f, 1.75f);
+        float totalChromaMult = clamp(baseChromaMult * padChromaMult, 0.0f, 1.85f);
+
+        lab.y *= totalChromaMult;
+        lab.z *= totalChromaMult;
+    }
+
+    // 4. Palette Intensity (0...1): smooth perceptual Oklab interpolation between neutral and styled result
+    float paletteMix = clamp(u.stylePalette, 0.0f, 1.0f);
+    float3 finalLab = mix(origLab, lab, paletteMix);
+    float3 outRGB = oklabToLinearSRGB(finalLab);
+
+    // Prevent negative NaN artifacts while preserving wide-gamut & HDR headroom
+    outRGB = select(outRGB, float3(0.0f), isnan(outRGB));
+    outTexture.write(float4(outRGB, src.a), gid);
+}
+
+// MARK: - Layer 4: Optical Texture (Soft Skin Frequency Separation, Film Micro-Soft/Curve) + Grain + Vignette
 
 static inline float hash12(float2 p) {
     float3 p3 = fract(float3(p.xyx) * 0.1031f);
@@ -33,181 +265,150 @@ static inline float valueNoise(float2 p) {
     return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }
 
-/// Smooth YCbCr skin-tone probability in [0, 1] used for both skin-color protection and Soft Skin smoothing.
-static inline float skinToneMask(float3 rgb) {
-    float y  =  0.299f * rgb.r + 0.587f * rgb.g + 0.114f * rgb.b;
-    float cb = -0.168736f * rgb.r - 0.331264f * rgb.g + 0.5f * rgb.b + 0.5f;
-    float cr =  0.5f * rgb.r - 0.418688f * rgb.g - 0.081312f * rgb.b + 0.5f;
-
-    float cbMask = smoothstep(0.28f, 0.36f, cb) * (1.0f - smoothstep(0.45f, 0.52f, cb));
-    float crMask = smoothstep(0.51f, 0.56f, cr) * (1.0f - smoothstep(0.67f, 0.74f, cr));
-    float yMask  = smoothstep(0.08f, 0.20f, y)  * (1.0f - smoothstep(0.88f, 0.97f, y));
-    return clamp(cbMask * crMask * yMask, 0.0f, 1.0f);
-}
-
-/// Edge-preserving bilateral micro-smoothing preserving eyelashes, brows, beard, and fine contrast edges.
-static inline float3 edgePreservingSmooth(
+static inline float3 edgePreservingBilateral(
     texture2d<float, access::read> tex,
-    int2 coord,
-    int width,
-    int height,
+    int2 centerCoord,
+    int inWidth,
+    int inHeight,
     float3 centerRGB,
     float stepPx,
     float rangeSigma
 ) {
-    const int2 offsets[8] = {
+    const int2 offsets[12] = {
         int2(-1,  0), int2( 1,  0), int2( 0, -1), int2( 0,  1),
-        int2(-1, -1), int2( 1, -1), int2(-1,  1), int2( 1,  1)
+        int2(-1, -1), int2( 1, -1), int2(-1,  1), int2( 1,  1),
+        int2(-2,  0), int2( 2,  0), int2( 0, -2), int2( 0,  2)
     };
-    const float spatialWeights[8] = {
-        0.85f, 0.85f, 0.85f, 0.85f,
-        0.58f, 0.58f, 0.58f, 0.58f
+    const float spatialWeights[12] = {
+        0.92f, 0.92f, 0.92f, 0.92f,
+        0.64f, 0.64f, 0.64f, 0.64f,
+        0.38f, 0.38f, 0.38f, 0.38f
     };
 
-    float3 accum = centerRGB * 1.4f;
-    float totalWeight = 1.4f;
+    float3 accum = centerRGB * 1.45f;
+    float totalW = 1.45f;
     float invTwoSigmaSq = 1.0f / max(2.0f * rangeSigma * rangeSigma, 1e-5f);
 
-    for (int i = 0; i < 8; ++i) {
+    for (int i = 0; i < 12; ++i) {
         int2 sampleCoord = int2(
-            clamp(coord.x + int(round(float(offsets[i].x) * stepPx)), 0, width - 1),
-            clamp(coord.y + int(round(float(offsets[i].y) * stepPx)), 0, height - 1)
+            clamp(centerCoord.x + int(round(float(offsets[i].x) * stepPx)), 0, inWidth - 1),
+            clamp(centerCoord.y + int(round(float(offsets[i].y) * stepPx)), 0, inHeight - 1)
         );
-        float3 sampleRGB = clamp(tex.read(uint2(sampleCoord)).rgb, 0.0f, 1.0f);
-        float3 diff = sampleRGB - centerRGB;
+        float3 s = tex.read(uint2(sampleCoord)).rgb;
+        float3 diff = s - centerRGB;
         float distSq = dot(diff, diff);
         float w = spatialWeights[i] * exp(-distSq * invTwoSigmaSq);
-        accum += sampleRGB * w;
-        totalWeight += w;
+        accum += s * w;
+        totalW += w;
     }
 
-    return accum / max(totalWeight, 1e-5f);
+    return accum / max(totalW, 1e-5f);
 }
 
-/// Applies Photographic Styles 3 2D Tone x Color shaping with skin protection, Soft Skin bilateral smoothing,
-/// Film analog micro-softening & shoulder rolloff, resolution-normalized Grain, and optical Vignette.
-kernel void lumina_post_process(
+kernel void lumina_texture_grain_kernel(
     texture2d<float, access::read> inTexture [[texture(0)]],
-    texture2d<float, access::write> outTexture [[texture(1)]],
-    constant LuminaPostUniforms& u [[buffer(0)]],
+    texture2d<float, access::read> skinMaskTex [[texture(1)]],
+    texture2d<float, access::write> outTexture [[texture(2)]],
+    constant LuminaTextureGrainUniforms& u [[buffer(0)]],
     uint2 gid [[thread_position_in_grid]]
 ) {
-    uint width = outTexture.get_width();
-    uint height = outTexture.get_height();
-    if (gid.x >= width || gid.y >= height) {
+    uint outW = outTexture.get_width();
+    uint outH = outTexture.get_height();
+    if (gid.x >= outW || gid.y >= outH) {
         return;
     }
 
-    float4 src = inTexture.read(gid);
-    float3 rgb = clamp(src.rgb, 0.0f, 1.0f);
-    float2 uv = float2(float(gid.x) / max(float(width - 1), 1.0f),
-                       float(gid.y) / max(float(height - 1), 1.0f));
-    float minDim = float(min(width, height));
-    float resStep = clamp(minDim / 720.0f, 1.0f, 6.0f);
+    int inW = int(inTexture.get_width());
+    int inH = int(inTexture.get_height());
+    int2 inCoord = int2(
+        clamp(int(gid.x) + int(round(u.inputOffsetX)), 0, inW - 1),
+        clamp(int(gid.y) + int(round(u.inputOffsetY)), 0, inH - 1)
+    );
 
-    // 1. Soft Skin (Pele Suave): YCbCr skin-tone mask + edge-preserving bilateral smoothing
+    float4 src = inTexture.read(uint2(inCoord));
+    float3 rgb = src.rgb;
+
+    // Normalized full-image UV coordinates so tiled 48MP exports match live preview seamlessly
+    float globalX = u.tileOriginX + float(gid.x);
+    float globalY = u.tileOriginY + float(gid.y);
+    float2 uv = float2(
+        globalX / max(u.fullWidth - 1.0f, 1.0f),
+        globalY / max(u.fullHeight - 1.0f, 1.0f)
+    );
+
+    // 1. PELE SUAVE (Soft Skin): Mid-frequency separation / edge-preserving bilateral strictly masked to skinMask
     if (u.textureMode == 1 && u.textureIntensity > 0.005f) {
-        float skin = skinToneMask(rgb);
+        float skin = 0.0f;
+        if (u.hasExternalSkinMask != 0) {
+            skin = clamp(skinMaskTex.read(gid).r, 0.0f, 1.0f);
+        } else {
+            skin = oklabSkinPrior(linearSRGBToOklab(rgb));
+        }
+
         if (skin > 0.01f) {
-            float3 smoothNear = edgePreservingSmooth(inTexture, int2(gid), int(width), int(height), rgb, resStep * 1.4f, 0.075f);
-            float3 smoothWide = edgePreservingSmooth(inTexture, int2(gid), int(width), int(height), rgb, resStep * 2.8f, 0.065f);
-            float3 softSkinRGB = mix(smoothNear, smoothWide, 0.45f);
-            // Restrained, natural intensity curve so skin texture never looks plastic
-            float blend = clamp(skin * u.textureIntensity * 0.62f, 0.0f, 0.62f);
+            // Frequency separation: preserve ultra-fine pore texture (low-step detail) while softening mid-band blemishes
+            float3 fineBand = edgePreservingBilateral(inTexture, inCoord, inW, inH, rgb, u.resStep * 0.9f, 0.055f);
+            float3 midBand = edgePreservingBilateral(inTexture, inCoord, inW, inH, rgb, u.resStep * 2.4f, 0.068f);
+            float3 highFreqDetail = rgb - fineBand;
+            // Re-inject 35% of micro-texture so skin looks editorial, never waxy or plastic
+            float3 softSkinRGB = midBand + highFreqDetail * 0.35f;
+
+            // Restrained curve so 15–35 intensity delivers natural editorial smoothness
+            float t = clamp(u.textureIntensity, 0.0f, 1.0f);
+            float restrainedStrength = (t * 0.52f) / (0.65f + 0.35f * t);
+            float blend = clamp(skin * restrainedStrength, 0.0f, 0.54f);
             rgb = mix(rgb, softSkinRGB, blend);
         }
     }
 
-    // 2. Film (Filme): subtle analog micro-softening & organic negative shoulder rolloff
+    // 2. FILME (Film): Subtle digital sharpness attenuation + analog toe black lift + shoulder highlight compression
     if (u.textureMode == 3 && u.textureIntensity > 0.005f) {
-        float3 analogSoft = edgePreservingSmooth(inTexture, int2(gid), int(width), int(height), rgb, resStep * 1.1f, 0.055f);
-        rgb = mix(rgb, analogSoft, clamp(u.textureIntensity * 0.20f, 0.0f, 0.22f));
+        float t = clamp(u.textureIntensity, 0.0f, 1.0f);
+        float3 microSoft = edgePreservingBilateral(inTexture, inCoord, inW, inH, rgb, u.resStep * 0.95f, 0.048f);
+        rgb = mix(rgb, microSoft, clamp(t * 0.20f, 0.0f, 0.22f));
 
-        // Filmic black toe lift + gentle warm highlight shoulder rolloff
-        float filmAmt = clamp(u.textureIntensity, 0.0f, 1.0f);
-        float3 toe = float3(0.018f, 0.016f, 0.015f) * filmAmt;
-        float3 shoulder = float3(1.0f - 0.025f * filmAmt, 1.0f - 0.032f * filmAmt, 1.0f - 0.048f * filmAmt);
-        rgb = clamp(mix(toe, shoulder, rgb), 0.0f, 1.0f);
+        // Analog toe lift (linear light) + smooth highlight shoulder compression preserving HDR > 1.0 gently
+        float3 toe = float3(0.008f, 0.0072f, 0.0068f) * t;
+        float shoulderK = 0.09f * t;
+        float3 compressed = rgb / (1.0f + max(rgb - 0.65f, 0.0f) * shoulderK);
+        rgb = toe + compressed * (1.0f - 0.02f * t);
     }
 
-    // 3. Photographic Styles 3 — 2D Tone (Y) curve
-    float luma = dot(rgb, float3(0.2126f, 0.7152f, 0.0722f));
-    float paletteScale = clamp(u.stylePalette, 0.0f, 1.0f);
-
-    if (abs(u.styleTone) > 0.001f) {
-        float toneFactor = u.styleTone * (0.45f + 0.55f * paletteScale);
-        float gamma = pow(2.0f, -toneFactor * 0.52f);
-        float3 curved = pow(max(rgb, float3(1e-5f)), float3(gamma));
-
-        if (toneFactor < 0.0f) {
-            float sAmount = clamp(-toneFactor * 0.42f, 0.0f, 0.45f);
-            float3 sCurve = curved * curved * (3.0f - 2.0f * curved);
-            curved = mix(curved, sCurve, sAmount);
-        }
-        rgb = clamp(curved, 0.0f, 1.0f);
-        luma = dot(rgb, float3(0.2126f, 0.7152f, 0.0722f));
-    }
-
-    // Subtle split-tone nuance from style profile
-    if (u.monochrome < 0.5f && (abs(u.shadowWarmth) > 0.001f || abs(u.highlightWarmth) > 0.001f)) {
-        float shadowMask = pow(1.0f - luma, 2.0f) * paletteScale;
-        float highMask = pow(luma, 1.8f) * paletteScale;
-        float3 shadowTint = float3(u.shadowWarmth * 0.065f, -abs(u.shadowWarmth) * 0.014f, -u.shadowWarmth * 0.065f);
-        float3 highTint = float3(u.highlightWarmth * 0.055f, u.highlightWarmth * 0.018f, -u.highlightWarmth * 0.050f);
-        rgb = clamp(rgb + shadowTint * shadowMask + highTint * highMask, 0.0f, 1.0f);
-    }
-
-    // 4. Photographic Styles 3 — 2D Color (X) modulation with YCbCr skin-tone protection
-    if (u.monochrome < 0.5f && abs(u.styleColor) > 0.001f) {
-        float skin = skinToneMask(rgb);
-        // Protect skin tones from oversaturation/harsh color casts while letting environment colors sing
-        float skinDamping = mix(1.0f, 0.48f, skin);
-        float cAmount = u.styleColor * (0.5f + 0.5f * paletteScale) * skinDamping;
-        float currentLuma = dot(rgb, float3(0.2126f, 0.7152f, 0.0722f));
-        float satBoost = clamp(1.0f + cAmount * 0.45f, 0.2f, 1.65f);
-        rgb = mix(float3(currentLuma), rgb, satBoost);
-
-        float3 axisTint = float3(cAmount * 0.042f, cAmount * 0.006f, -cAmount * 0.042f);
-        rgb = clamp(rgb + axisTint * (0.35f + 0.65f * currentLuma), 0.0f, 1.0f);
-    }
-
-    // 5. Resolution-Normalized Procedural Grain (identical appearance on preview and 48MP export)
+    // 3. GRANULAR (Procedural Organic Monochrome Film Grain — resolution-normalized & luminance-weighted)
     if (u.grainAmount > 0.002f) {
-        float currentLuma = dot(rgb, float3(0.2126f, 0.7152f, 0.0722f));
-        // Midtone bell weight: rich in midtones, gentle in pure blacks and bright highlights
-        float midtoneWeight = clamp(4.0f * currentLuma * (1.0f - currentLuma), 0.06f, 1.0f);
-        float aspect = float(width) / max(float(height), 1.0f);
-        float refFreq = mix(1750.0f, 680.0f, clamp(u.grainSize, 0.0f, 1.0f));
+        float luma = max(dot(rgb, float3(0.2126f, 0.7152f, 0.0722f)), 0.0f);
+        float sdrLuma = clamp(luma, 0.0f, 1.0f);
+        // Peak in midtones, attenuated smoothly in deep blacks & bright highlights
+        float perceptualLuma = pow(sdrLuma, 0.45f);
+        float midtoneWeight = clamp(4.0f * perceptualLuma * (1.0f - perceptualLuma), 0.04f, 1.0f);
+        float hdrAtten = 1.0f / (1.0f + max(luma - 1.0f, 0.0f) * 4.0f);
+
+        float aspect = u.fullWidth / max(u.fullHeight, 1.0f);
+        float refFreq = mix(1900.0f, 760.0f, clamp(u.grainSize, 0.0f, 1.0f));
         float2 sampleCoord = uv * float2(refFreq * aspect, refFreq) + float2(u.seed * 73.1f, u.seed * 41.7f);
 
-        float fine = valueNoise(sampleCoord) - 0.5f;
+        float organic = valueNoise(sampleCoord) - 0.5f;
         float micro = hash12(floor(sampleCoord * 1.65f)) - 0.5f;
-        float grainSignal = (fine * 0.62f + micro * 0.38f);
+        float grainSignal = organic * 0.64f + micro * 0.36f;
 
-        float strength = clamp(u.grainAmount, 0.0f, 1.0f) * 0.21f * midtoneWeight;
-        if (u.monochrome > 0.5f) {
-            rgb = clamp(rgb + float3(grainSignal * strength), 0.0f, 1.0f);
-        } else {
-            float gChroma = (hash12(floor(sampleCoord) + float2(19.3f, 7.1f)) - 0.5f) * 0.16f;
-            float bChroma = (hash12(floor(sampleCoord) + float2(3.7f, 29.5f)) - 0.5f) * 0.20f;
-            rgb.r = clamp(rgb.r + grainSignal * strength, 0.0f, 1.0f);
-            rgb.g = clamp(rgb.g + (grainSignal + gChroma * 0.22f) * strength, 0.0f, 1.0f);
-            rgb.b = clamp(rgb.b + (grainSignal + bChroma * 0.22f) * strength, 0.0f, 1.0f);
-        }
+        // Apply in linear light scaled by local signal level for authentic silver-halide organic feel
+        float strength = clamp(u.grainAmount, 0.0f, 1.0f) * 0.14f * midtoneWeight * hdrAtten;
+        rgb = max(rgb + float3(grainSignal * strength), float3(0.0f));
     }
 
-    // 6. Smooth Optical Radial Vignette
+    // 4. Smooth Optical Radial Vignette
     if (abs(u.vignette) > 0.002f) {
         float2 centered = (uv - float2(0.5f)) * 2.0f;
         float distSq = dot(centered, centered);
         float falloff = smoothstep(0.32f, 1.92f, distSq);
         if (u.vignette < 0.0f) {
             float darken = 1.0f - (-u.vignette * 0.72f * falloff);
-            rgb *= clamp(darken, 0.18f, 1.0f);
+            rgb *= clamp(darken, 0.16f, 1.0f);
         } else {
-            rgb = mix(rgb, float3(1.0f), u.vignette * 0.45f * falloff);
+            rgb = mix(rgb, float3(1.0f), u.vignette * 0.38f * falloff);
         }
     }
 
-    outTexture.write(float4(clamp(rgb, 0.0f, 1.0f), src.a), gid);
+    rgb = select(rgb, float3(0.0f), isnan(rgb));
+    outTexture.write(float4(rgb, src.a), gid);
 }

@@ -169,19 +169,30 @@ public final class PhotoLibraryService {
         }
     }
 
-    public func loadFullResolutionCIImage(for source: ProjectSource) async -> CIImage? {
+    /// Layer 1 lossless ingestion: preserves original HEIC/DNG bytes, HDR gain map, auxiliary segmentation mattes,
+    /// and reads Apple Photographic Style diagnostics (`{MakerApple}` + `PHAsset` `adjustmentData`).
+    public func loadIngestedPayload(for source: ProjectSource) async -> IngestedPhotoPayload? {
         switch source {
         case .mockAsset(let mockID):
-            return MockDataSource.shared.ciImage(for: mockID)
+            let ci = MockDataSource.shared.ciImage(for: mockID)
+            let diag = MockDataSource.shared.mockCapturedStyleInfo(for: mockID)
+            return IngestedPhotoPayload(
+                ciImage: ci,
+                capturedStyleInfo: diag,
+                isHDR: false,
+                isRAW: false
+            )
 
         case .importedFile(let fileName):
-            return ProjectRepository.loadImportedCIImage(fileName: fileName)
+            let url = ProjectRepository.importedFileURL(fileName: fileName)
+            return PhotoIngestionService.loadPayload(from: url)
 
         case .photoLibrary(let localID):
             guard let asset = assetLookup[localID] ?? PHAsset.fetchAssets(withLocalIdentifiers: [localID], options: nil).firstObject else {
                 return nil
             }
-            return await withCheckedContinuation { continuation in
+
+            let rawResult: (data: Data, uti: String?)? = await withCheckedContinuation { continuation in
                 let gate = OneShotGate()
                 let options = PHImageRequestOptions()
                 options.deliveryMode = .highQualityFormat
@@ -189,17 +200,36 @@ public final class PhotoLibraryService {
                 options.isSynchronous = false
                 options.version = .current
 
-                imageManager.requestImageDataAndOrientation(for: asset, options: options) { data, _, orientation, _ in
+                imageManager.requestImageDataAndOrientation(for: asset, options: options) { data, dataUTI, _, _ in
                     guard gate.claim() else { return }
-                    guard let data, let ci = CIImage(data: data) else {
+                    guard let data else {
                         continuation.resume(returning: nil)
                         return
                     }
-                    let oriented = ci.oriented(forExifOrientation: Int32(orientation.rawValue))
-                    continuation.resume(returning: oriented)
+                    continuation.resume(returning: (data, dataUTI))
                 }
             }
+
+            guard let rawResult else { return nil }
+            let styleInfo = await AppleStyleMetadataReader.readCapturedStyle(
+                for: asset,
+                fallbackImageData: rawResult.data
+            )
+            let extHint = rawResult.uti.flatMap { uti -> String? in
+                if uti.lowercased().contains("dng") || uti.lowercased().contains("raw") { return "dng" }
+                if uti.lowercased().contains("heic") || uti.lowercased().contains("heif") { return "heic" }
+                return nil
+            }
+            return PhotoIngestionService.loadPayload(
+                from: rawResult.data,
+                fileExtension: extHint,
+                precomputedStyleInfo: styleInfo
+            )
         }
+    }
+
+    public func loadFullResolutionCIImage(for source: ProjectSource) async -> CIImage? {
+        await loadIngestedPayload(for: source)?.ciImage
     }
 
     /// Saves a pre-rendered temporary image file directly to the Photos library without allocating RAM buffers.

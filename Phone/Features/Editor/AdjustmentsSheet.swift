@@ -201,8 +201,9 @@ public struct AdjustmentsSheet: View {
                         HapticSlider(
                             title: "Tamanho do Grão",
                             value: $recipe.grainSize,
-                            range: 0.0...1.0,
-                            defaultValue: 0.35,
+                            range: 0.0...100.0,
+                            defaultValue: 50.0,
+                            displayMultiplier: 1.0,
                             onCommit: onCommit
                         )
 

@@ -106,13 +106,14 @@ public final class MockDataSource: @unchecked Sendable {
                     sharpness: 0.18,
                     vignette: -0.18,
                     grainAmount: 0.20,
-                    grainSize: 0.34,
+                    grainIntensity: 55,
+                    grainSize: 45,
                     styleID: .dramatic,
-                    styleTone: -18,
-                    styleColor: 14,
-                    stylePalette: 74,
+                    styleTone: -38,
+                    styleColor: 9.5,
+                    stylePalette: 100,
                     textureMode: .film,
-                    textureIntensity: 65,
+                    textureIntensity: 50,
                     isGrainEnabled: true
                 ),
                 pixelWidth: 4032,
@@ -135,14 +136,15 @@ public final class MockDataSource: @unchecked Sendable {
                     sharpness: 0.22,
                     vignette: -0.14,
                     grainAmount: 0.16,
-                    grainSize: 0.40,
+                    grainIntensity: 50,
+                    grainSize: 50,
                     styleID: .amber,
-                    styleTone: -6,
-                    styleColor: 24,
-                    stylePalette: 70,
-                    textureMode: .standard,
-                    textureIntensity: 0,
-                    isGrainEnabled: true,
+                    styleTone: 10,
+                    styleColor: 10,
+                    stylePalette: 100,
+                    textureMode: .glow,
+                    textureIntensity: 35,
+                    isGrainEnabled: false,
                     aspectRatio: .fourByFive
                 ),
                 pixelWidth: 4032,
@@ -166,13 +168,14 @@ public final class MockDataSource: @unchecked Sendable {
                     sharpness: 0.30,
                     vignette: -0.24,
                     grainAmount: 0.38,
-                    grainSize: 0.58,
+                    grainIntensity: 60,
+                    grainSize: 58,
                     styleID: .starkBW,
-                    styleTone: -26,
+                    styleTone: -50,
                     styleColor: 0,
-                    stylePalette: 85,
+                    stylePalette: 50,
                     textureMode: .film,
-                    textureIntensity: 55,
+                    textureIntensity: 50,
                     isGrainEnabled: true
                 ),
                 pixelWidth: 4032,
@@ -194,13 +197,14 @@ public final class MockDataSource: @unchecked Sendable {
                     tint: 0.08,
                     vibrance: 0.10,
                     grainAmount: 0.0,
-                    grainSize: 0.30,
+                    grainIntensity: 50,
+                    grainSize: 50,
                     styleID: .roseGold,
-                    styleTone: 12,
-                    styleColor: 14,
-                    stylePalette: 64,
+                    styleTone: -10,
+                    styleColor: -10,
+                    stylePalette: 75,
                     textureMode: .glow,
-                    textureIntensity: 52,
+                    textureIntensity: 30,
                     isGrainEnabled: false
                 ),
                 pixelWidth: 4032,
@@ -210,6 +214,27 @@ public final class MockDataSource: @unchecked Sendable {
                 isFavorite: false
             )
         ]
+    }
+
+    /// Optional mock diagnostic Apple Photographic Style capture info for previewing MakerApple diagnostics.
+    public func mockCapturedStyleInfo(for assetID: String) -> AppleCapturedStyleInfo? {
+        switch assetID {
+        case "studio_amber":
+            return AppleCapturedStyleInfo(
+                source: .makerApple84,
+                generation: 3,
+                styleID: .gold,
+                castName: "GoldWarm",
+                displayName: "Dourado",
+                rawMakerAppleID: 14,
+                signedToneRaw: 20,
+                tone: 0.20,
+                color: 0.10,
+                intensity: 0.85
+            )
+        default:
+            return nil
+        }
     }
 
     /// Generates a rich, gallery-grade procedural photograph in memory for the given mock asset ID.

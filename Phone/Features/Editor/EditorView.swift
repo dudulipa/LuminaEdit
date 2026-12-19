@@ -2,8 +2,12 @@ import SwiftUI
 import UIKit
 import LuminaEditShared
 
-/// Ergonomic one-handed photo editor with 60/120fps Metal viewport, true iOS 26 Liquid Glass chrome,
-/// 3-tab dock (Estilos, Ajustes, Corte), hold-to-compare, and compact zero-OOM Export sheet.
+/// Full-fidelity Photographic Styles 3 (iPhone 18 Pro / iOS 27) photo editor:
+/// - 60/120fps EDR Metal viewport with 3-level semantic masking and hold-to-compare
+/// - Matching top header transitions (`Cancelar / OK` + `Undo/Redo · ESTILOS · SUBTONS/AMBIENTE` <-> `< · ESTILOS · ↺`)
+/// - Fixed-height bottom workspace so the photo NEVER jumps vertically between Carousel, Personalizar, Paleta, Textura, or Ruler
+/// - Lean 3-tab Liquid Glass dock (`Estilos`, `Ajustar`, `Recortar`)
+/// - Optional live `CIAreaHistogram` RGB histogram and diagnostic Apple capture badge
 public struct EditorView: View {
     @Environment(ThemeManager.self) private var theme
     @Environment(PhotoLibraryService.self) private var photoService
@@ -16,12 +20,18 @@ public struct EditorView: View {
     @State private var selectedTool: EditorToolTab
     @State private var isCustomizingStylePad: Bool
     @State private var styleCustomizeSection: StyleCustomizeSection
-    @State private var sourceCIImage: CIImage?
+    @State private var ingestedPayload: IngestedPhotoPayload?
+    @State private var semanticMasks: SemanticMaskSet?
     @State private var isComparingOriginal = false
     @State private var showExportSheet = false
+    @State private var showLiveHistogram = false
+    @State private var histogramData: RGBHistogramData = .empty
     @State private var transientHUDText: String?
     @State private var hudDismissTask: Task<Void, Never>?
 
+    private let initialRecipeSnapshot: EditRecipe
+    private let forcePadDraggingOnAppear: Bool
+    private let forceTextureRulerOnAppear: Bool
     private let openExportOnAppear: Bool
     private let onDismiss: () -> Void
     @Namespace private var toolRailNamespace
@@ -31,6 +41,8 @@ public struct EditorView: View {
         initialTool: EditorToolTab = .styles,
         openStylePadOnAppear: Bool = false,
         initialStyleSection: StyleCustomizeSection = .palette,
+        forcePadDraggingOnAppear: Bool = false,
+        forceTextureRulerOnAppear: Bool = false,
         openExportOnAppear: Bool = false,
         onDismiss: @escaping () -> Void
     ) {
@@ -40,11 +52,39 @@ public struct EditorView: View {
         self._selectedTool = State(initialValue: initialTool)
         self._isCustomizingStylePad = State(initialValue: openStylePadOnAppear)
         self._styleCustomizeSection = State(initialValue: initialStyleSection)
+        self.initialRecipeSnapshot = project.recipe
+        self.forcePadDraggingOnAppear = forcePadDraggingOnAppear
+        self.forceTextureRulerOnAppear = forceTextureRulerOnAppear
         self.openExportOnAppear = openExportOnAppear
         self.onDismiss = onDismiss
     }
 
-    /// While in Crop mode, show full uncropped bounds beneath the interactive crop mask.
+    private var sourceCIImage: CIImage? {
+        ingestedPayload?.ciImage
+    }
+
+    private var isInStyleCustomizeMode: Bool {
+        selectedTool == .styles && isCustomizingStylePad
+    }
+
+    private var hasStyleCustomizationToReset: Bool {
+        let p = recipe.styleID.profile
+        return abs(recipe.styleTone - p.defaultTone) > 0.5
+            || (!p.isMonochrome && abs(recipe.styleColor - p.defaultColor) > 0.5)
+            || abs(recipe.stylePalette - p.defaultPaletteIntensity) > 0.5
+            || recipe.textureMode != p.defaultTextureMode
+            || abs(recipe.textureIntensity - p.defaultTextureIntensity) > 0.5
+            || recipe.isGrainEnabled != p.defaultGrainEnabled
+    }
+
+    private var headerToolTitle: String {
+        switch selectedTool {
+        case .styles: return "ESTILOS"
+        case .adjustments: return "AJUSTAR"
+        case .crop: return "RECORTAR"
+        }
+    }
+
     private var viewportRecipe: EditRecipe {
         guard selectedTool == .crop else { return recipe }
         var uncropped = recipe
@@ -66,20 +106,28 @@ public struct EditorView: View {
         let metrics = theme.metrics
 
         VStack(spacing: 0) {
-            topFloatingChrome
+            // Fixed-height top header container so transitioning Carousel <-> Personalizar NEVER jumps the photo
+            editorHeaderContainer
+                .frame(height: metrics.editorHeaderHeight)
                 .padding(.horizontal, metrics.spacingMD)
-                .padding(.top, metrics.spacingXS)
-                .padding(.bottom, metrics.spacingXS)
+                .padding(.top, 2)
 
-            // Center GPU Photo Viewport (60/120fps Metal) — unobstructed when idle
+            // Center GPU Photo Viewport (60/120fps EDR Metal)
             ZStack {
                 if let sourceCIImage {
                     MetalCanvasView(
                         sourceImage: sourceCIImage,
+                        semanticMasks: semanticMasks,
                         recipe: viewportRecipe,
                         applyGeometry: true,
+                        enableHDR: ingestedPayload?.isHDR ?? false,
                         backgroundColor: UIColor(palette.canvasViewport),
-                        isComparingOriginal: $isComparingOriginal
+                        isComparingOriginal: $isComparingOriginal,
+                        onRenderedImageUpdated: { rendered in
+                            if showLiveHistogram {
+                                histogramData = ImagePipeline.shared.computeRGBHistogram(for: rendered)
+                            }
+                        }
                     )
                     .overlay {
                         if selectedTool == .crop && !isComparingOriginal {
@@ -95,8 +143,22 @@ public struct EditorView: View {
                         .tint(palette.accent)
                 }
 
-                // Transient HUD only when actively comparing original or triggering quick actions
-                VStack {
+                // Discreet diagnostic Apple capture badge, live RGB histogram, and transient HUD
+                VStack(spacing: metrics.spacingXS) {
+                    HStack(alignment: .top) {
+                        if let capturedInfo = ingestedPayload?.capturedStyleInfo,
+                           !isComparingOriginal,
+                           !isInStyleCustomizeMode {
+                            LuminaTelemetryBadge(capturedInfo.diagnosticBadgeText, emphasized: false, overPhoto: true)
+                                .transition(.opacity)
+                        }
+                        Spacer()
+                        if showLiveHistogram && histogramData.binCount > 1 {
+                            LiveHistogramView(histogram: histogramData)
+                                .transition(.scale(scale: 0.92).combined(with: .opacity))
+                        }
+                    }
+
                     if isComparingOriginal {
                         LuminaTelemetryBadge("ORIGINAL", emphasized: false, overPhoto: true)
                             .transition(.scale(scale: 0.92).combined(with: .opacity))
@@ -104,33 +166,51 @@ public struct EditorView: View {
                         LuminaTelemetryBadge(transientHUDText, emphasized: false, overPhoto: true)
                             .transition(.scale(scale: 0.92).combined(with: .opacity))
                     }
+
                     Spacer()
                 }
+                .padding(.horizontal, metrics.spacingSM)
                 .padding(.top, metrics.spacingXS)
                 .allowsHitTesting(false)
                 .animation(.easeInOut(duration: 0.18), value: isComparingOriginal)
                 .animation(.easeInOut(duration: 0.18), value: transientHUDText)
+                .animation(.easeInOut(duration: 0.20), value: showLiveHistogram)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .padding(.horizontal, metrics.spacingXS)
             .background(palette.canvasViewport)
 
-            // Compact Bottom Thumb Workspace
+            // Fixed-height Bottom Thumb Workspace (zero photo jump across Carousel, Personalizar, Paleta, Textura, Ruler)
             bottomToolWorkspace
         }
         .background(palette.canvasViewport.ignoresSafeArea())
         .sheet(isPresented: $showExportSheet) {
-            ExportSheet(project: project, sourceImage: sourceCIImage, recipe: recipe)
+            ExportSheet(project: project, payload: ingestedPayload, recipe: recipe)
                 .environment(theme)
                 .environment(photoService)
-                .presentationDetents([.height(300)])
+                .presentationDetents([.height(308)])
                 .presentationDragIndicator(.visible)
         }
         .task {
-            if let loaded = await photoService.loadFullResolutionCIImage(for: project.source) {
-                sourceCIImage = loaded
+            if let loaded = await photoService.loadIngestedPayload(for: project.source) {
+                ingestedPayload = loaded
             } else {
-                sourceCIImage = MockDataSource.shared.ciImage(for: "alpine_dusk")
+                ingestedPayload = IngestedPhotoPayload(
+                    ciImage: MockDataSource.shared.ciImage(for: "alpine_dusk"),
+                    capturedStyleInfo: MockDataSource.shared.mockCapturedStyleInfo(for: "alpine_dusk")
+                )
+            }
+
+            if let payload = ingestedPayload {
+                // Resolve 3-level semantic masks in background without blocking first frame
+                let cacheKey = project.id.uuidString
+                Task {
+                    let masks = await SemanticMaskEngine.shared.resolveMasks(
+                        for: payload,
+                        cacheKey: cacheKey,
+                        quality: .preview
+                    )
+                    semanticMasks = masks
+                }
             }
 
             if openExportOnAppear {
@@ -138,213 +218,363 @@ public struct EditorView: View {
                 showExportSheet = true
             }
         }
+        .onChange(of: showLiveHistogram) { _, enabled in
+            if enabled, let sourceCIImage {
+                let proxy = ImagePipeline.shared.makePreviewProxy(from: sourceCIImage, maxLongEdge: 320)
+                let rendered = ImagePipeline.shared.renderCIImage(
+                    source: proxy,
+                    recipe: viewportRecipe,
+                    masks: nil,
+                    applyGeometry: true,
+                    includeMetalPost: true
+                )
+                histogramData = ImagePipeline.shared.computeRGBHistogram(for: rendered)
+            }
+        }
         .onDisappear {
             hudDismissTask?.cancel()
         }
     }
 
-    // MARK: - Top Floating Liquid Glass Bar
+    // MARK: - Top Header Container (Exact iOS 27 Transitions)
 
-    private var topFloatingChrome: some View {
+    private var editorHeaderContainer: some View {
+        ZStack {
+            if isInStyleCustomizeMode {
+                customizeStyleTopHeader
+                    .transition(.opacity.combined(with: .scale(scale: 0.97)))
+            } else {
+                standardEditorTopHeader
+                    .transition(.opacity.combined(with: .scale(scale: 0.98)))
+            }
+        }
+        .animation(.spring(response: 0.32, dampingFraction: 0.82), value: isInStyleCustomizeMode)
+    }
+
+    /// State A Header:
+    /// Row 1: `Cancelar` (Liquid Glass capsule) ... `OK` (highlighted yellow/gold capsule)
+    /// Row 2: Undo/Redo unified glass capsule ... `ESTILOS` ... Histogram & Reset glass orbs
+    /// Row 3: Dynamic Family Badge (`SUBTONS` / `AMBIENTE`, fades out smoothly on `PADRÃO`)
+    private var standardEditorTopHeader: some View {
+        let palette = theme.palette
+        let metrics = theme.metrics
+        let familyBadge = (selectedTool == .styles) ? recipe.styleID.familyBadgeTitle : nil
+        let isOKActive = !recipe.isIdentity || (recipe != initialRecipeSnapshot)
+
+        return VStack(spacing: 6) {
+            // Row 1: Cancelar & OK / Exportar
+            LuminaGlassGroup(spacing: metrics.spacingXS) {
+                HStack {
+                    Button {
+                        Haptics.lightTap()
+                        onDismiss()
+                    } label: {
+                        Text("Cancelar")
+                            .font(theme.typography.label)
+                            .foregroundStyle(palette.textPrimary)
+                            .padding(.horizontal, metrics.spacingMD)
+                            .frame(height: 36)
+                            .contentShape(Capsule())
+                            .luminaGlassCapsule(interactive: true)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Cancelar edição")
+
+                    Spacer()
+
+                    Button {
+                        Haptics.mediumTap()
+                        persistCurrentProject()
+                        showExportSheet = true
+                    } label: {
+                        Text(dynamicTypeSize.isAccessibilitySize ? "OK" : "OK")
+                            .font(theme.typography.label)
+                            .foregroundStyle(isOKActive ? palette.confirmPillText : palette.textTertiary)
+                            .padding(.horizontal, 20)
+                            .frame(height: 36)
+                            .background(
+                                Capsule().fill(isOKActive ? palette.confirmPillFill : palette.confirmPillDisabledFill)
+                            )
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("OK e Exportar")
+                }
+            }
+
+            // Row 2: Undo/Redo capsule (left) · ESTILOS (center) · Histogram & Reset orbs (right)
+            LuminaGlassGroup(spacing: metrics.spacingXS) {
+                ZStack {
+                    Text(headerToolTitle)
+                        .font(theme.typography.editorHeaderTitle)
+                        .tracking(1.0)
+                        .foregroundStyle(palette.textSecondary)
+                        .lineLimit(1)
+
+                    HStack(spacing: metrics.spacingXS) {
+                        // Unified Undo / Redo Liquid Glass Capsule
+                        HStack(spacing: 0) {
+                            Button {
+                                Haptics.lightTap()
+                                recipe = history.undo()
+                                persistCurrentProject()
+                                showTransientHUD("Desfeito")
+                            } label: {
+                                Image(systemName: "arrow.uturn.backward")
+                                    .font(theme.typography.iconMedium)
+                                    .foregroundStyle(history.canUndo ? palette.textPrimary : palette.textTertiary)
+                                    .frame(width: 38, height: 36)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(!history.canUndo)
+                            .accessibilityLabel("Desfazer")
+
+                            Rectangle()
+                                .fill(palette.hairline)
+                                .frame(width: metrics.hairline, height: 16)
+
+                            Button {
+                                Haptics.lightTap()
+                                recipe = history.redo()
+                                persistCurrentProject()
+                                showTransientHUD("Refeito")
+                            } label: {
+                                Image(systemName: "arrow.uturn.forward")
+                                    .font(theme.typography.iconMedium)
+                                    .foregroundStyle(history.canRedo ? palette.textPrimary : palette.textTertiary)
+                                    .frame(width: 38, height: 36)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(!history.canRedo)
+                            .accessibilityLabel("Refazer")
+                        }
+                        .luminaGlassCapsule(interactive: true)
+
+                        Spacer()
+
+                        // Live RGB Histogram toggle orb
+                        Button {
+                            Haptics.lightTap()
+                            withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                                showLiveHistogram.toggle()
+                            }
+                        } label: {
+                            Image(systemName: "chart.bar.xaxis")
+                                .font(theme.typography.iconSmall)
+                                .foregroundStyle(showLiveHistogram ? palette.accent : palette.textPrimary)
+                                .frame(width: 36, height: 36)
+                                .contentShape(Circle())
+                                .luminaGlass(in: Circle(), interactive: true)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Alternar histograma ao vivo")
+
+                        // Reset all edits orb
+                        Button {
+                            Haptics.detent()
+                            recipe = .neutral
+                            commitRecipeChange()
+                            showTransientHUD("Redefinido")
+                        } label: {
+                            Image(systemName: "arrow.counterclockwise")
+                                .font(theme.typography.iconSmall)
+                                .foregroundStyle(recipe.isIdentity ? palette.textTertiary : palette.textPrimary)
+                                .frame(width: 36, height: 36)
+                                .contentShape(Circle())
+                                .luminaGlass(in: Circle(), interactive: !recipe.isIdentity)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(recipe.isIdentity)
+                        .accessibilityLabel("Redefinir ajustes")
+                    }
+                }
+            }
+
+            // Row 3: Dynamic Family Badge (`SUBTONS` / `AMBIENTE`, fades out smoothly on `PADRÃO`)
+            ZStack {
+                if let familyBadge {
+                    Text(familyBadge)
+                        .font(theme.typography.familyBadge)
+                        .tracking(0.8)
+                        .foregroundStyle(palette.textSecondary)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 3.5)
+                        .background(Capsule().fill(palette.familyBadgeFill))
+                        .transition(.opacity.combined(with: .scale(scale: 0.92)))
+                }
+            }
+            .frame(height: 22)
+            .animation(.easeInOut(duration: 0.20), value: familyBadge)
+        }
+    }
+
+    /// State B Header (`PERSONALIZAR` — matches video 00:22–00:30):
+    /// `<` (back to carousel) left · `ESTILOS` center · `↺` (reset current style customization) right.
+    private var customizeStyleTopHeader: some View {
         let palette = theme.palette
         let metrics = theme.metrics
 
         return LuminaGlassGroup(spacing: metrics.spacingXS) {
-            HStack(spacing: metrics.spacingXS) {
-                // Back & Save
-                LuminaGlassIconOrb(systemName: "chevron.left", accessibilityLabel: "Voltar e salvar") {
-                    persistCurrentProject()
-                    onDismiss()
-                }
+            ZStack {
+                Text("ESTILOS")
+                    .font(theme.typography.editorHeaderTitle)
+                    .tracking(1.0)
+                    .foregroundStyle(palette.textSecondary)
 
-                // Unified Undo / Redo Liquid Glass Capsule
-                HStack(spacing: 0) {
+                HStack {
                     Button {
                         Haptics.lightTap()
-                        recipe = history.undo()
-                        persistCurrentProject()
-                        showTransientHUD("Desfeito")
+                        withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
+                            isCustomizingStylePad = false
+                        }
                     } label: {
-                        Image(systemName: "arrow.uturn.backward")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(history.canUndo ? palette.textPrimary : palette.textTertiary)
-                            .frame(width: 40, height: metrics.touchTarget)
-                            .contentShape(Rectangle())
+                        Image(systemName: "chevron.left")
+                            .font(theme.typography.iconOrb)
+                            .foregroundStyle(palette.textPrimary)
+                            .frame(width: 40, height: 40)
+                            .contentShape(Circle())
+                            .luminaGlass(in: Circle(), interactive: true)
                     }
                     .buttonStyle(.plain)
-                    .disabled(!history.canUndo)
-                    .accessibilityLabel("Desfazer")
+                    .accessibilityLabel("Voltar para o carrossel de estilos")
 
-                    Rectangle()
-                        .fill(palette.hairline)
-                        .frame(width: metrics.hairline, height: 18)
+                    Spacer()
 
                     Button {
-                        Haptics.lightTap()
-                        recipe = history.redo()
-                        persistCurrentProject()
-                        showTransientHUD("Refeito")
+                        Haptics.detent()
+                        withAnimation(.spring(response: 0.30, dampingFraction: 0.80)) {
+                            recipe.resetStyleCustomization()
+                        }
+                        commitRecipeChange()
                     } label: {
-                        Image(systemName: "arrow.uturn.forward")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(history.canRedo ? palette.textPrimary : palette.textTertiary)
-                            .frame(width: 40, height: metrics.touchTarget)
-                            .contentShape(Rectangle())
+                        Image(systemName: "arrow.counterclockwise")
+                            .font(theme.typography.iconMedium)
+                            .foregroundStyle(hasStyleCustomizationToReset ? palette.textPrimary : palette.textTertiary)
+                            .frame(width: 40, height: 40)
+                            .contentShape(Circle())
+                            .luminaGlass(in: Circle(), interactive: hasStyleCustomizationToReset)
                     }
                     .buttonStyle(.plain)
-                    .disabled(!history.canRedo)
-                    .accessibilityLabel("Refazer")
-                }
-                .luminaGlassCapsule(interactive: true)
-
-                Spacer(minLength: 4)
-
-                // Quick Reset Orb
-                LuminaGlassIconOrb(
-                    systemName: "arrow.counterclockwise",
-                    accessibilityLabel: "Redefinir ajustes",
-                    isDisabled: recipe.isIdentity
-                ) {
-                    recipe = .neutral
-                    commitRecipeChange()
-                    showTransientHUD("Ajustes redefinidos")
-                }
-
-                // Clean Export Pill
-                if dynamicTypeSize.isAccessibilitySize {
-                    LuminaGlassIconOrb(systemName: "square.and.arrow.up", accessibilityLabel: "Exportar", isActive: true) {
-                        persistCurrentProject()
-                        showExportSheet = true
-                    }
-                } else {
-                    LuminaGlassPillButton("Exportar", systemName: "square.and.arrow.up", prominent: true) {
-                        persistCurrentProject()
-                        showExportSheet = true
-                    }
+                    .disabled(!hasStyleCustomizationToReset)
+                    .accessibilityLabel("Redefinir personalização do estilo")
                 }
             }
         }
     }
 
-    // MARK: - Bottom Ergonomic Thumb Tray + 3-Tab Liquid Glass Dock
+    // MARK: - Bottom Fixed-Height Thumb Workspace + 3-Tab Liquid Glass Dock
 
     private var bottomToolWorkspace: some View {
-        let palette = theme.palette
         let metrics = theme.metrics
 
-        return VStack(spacing: 10) {
-            // Active Tool Controls Tray
-            Group {
-                switch selectedTool {
-                case .styles:
-                    StylesPad2DView(
-                        sourceImage: sourceCIImage,
-                        sourceCacheKey: project.id.uuidString,
-                        recipe: $recipe,
-                        isCustomizingPad: $isCustomizingStylePad,
-                        customizeSection: $styleCustomizeSection,
-                        onCommit: commitRecipeChange
-                    )
-
-                case .adjustments:
-                    AdjustmentsSheet(recipe: $recipe, onCommit: commitRecipeChange)
-
-                case .crop:
-                    CropControlsTray(
-                        imageAspectRatio: effectiveImageAspectRatio,
-                        recipe: $recipe,
-                        onCommit: commitRecipeChange
-                    )
-                }
-            }
-            .frame(height: trayHeight(for: selectedTool))
-            .padding(.horizontal, metrics.spacingMD)
-            .padding(.top, 10)
-            .animation(.spring(response: 0.34, dampingFraction: 0.84), value: selectedTool)
-            .animation(.spring(response: 0.34, dampingFraction: 0.84), value: isCustomizingStylePad)
-
-            // 3-Tab Native Liquid Glass Dock (Estilos · Ajustes · Corte)
-            LuminaGlassGroup(spacing: 8) {
-                HStack(spacing: 6) {
-                    ForEach(EditorToolTab.allCases) { tool in
-                        let isSelected = (selectedTool == tool)
-                        Button {
-                            Haptics.selection()
-                            withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
-                                if tool != .styles {
-                                    isCustomizingStylePad = false
-                                }
-                                selectedTool = tool
-                            }
-                        } label: {
-                            VStack(spacing: 3) {
-                                Circle()
-                                    .fill(isSelected ? palette.accent : Color.clear)
-                                    .frame(width: 4, height: 4)
-
-                                Image(systemName: tool.iconName)
-                                    .font(.system(size: 14.5, weight: isSelected ? .semibold : .medium))
-
-                                Text(tool.title)
-                                    .font(theme.typography.micro)
-                                    .fontWeight(isSelected ? .semibold : .medium)
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.8)
-                            }
-                            .foregroundStyle(isSelected ? palette.textPrimary : palette.textSecondary)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 7)
-                            .background {
-                                if isSelected {
-                                    Capsule()
-                                        .fill(palette.glassSelectionFill)
-                                        .matchedGeometryEffect(id: "editorToolPill", in: toolRailNamespace)
-                                }
-                            }
-                            .contentShape(Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(tool.title)
-                        .accessibilityAddTraits(isSelected ? .isSelected : [])
-                    }
-                }
-                .padding(4)
-                .luminaGlassCapsule(interactive: true)
-            }
-            .padding(.horizontal, metrics.spacingMD)
-            .padding(.bottom, metrics.spacingSM)
-        }
-        .background(
-            UnevenRoundedRectangle(
-                topLeadingRadius: metrics.radiusLG,
-                bottomLeadingRadius: 0,
-                bottomTrailingRadius: 0,
-                topTrailingRadius: metrics.radiusLG,
-                style: .continuous
-            )
-            .fill(palette.canvas.opacity(0.96))
-            .overlay(alignment: .top) {
-                UnevenRoundedRectangle(
-                    topLeadingRadius: metrics.radiusLG,
-                    bottomLeadingRadius: 0,
-                    bottomTrailingRadius: 0,
-                    topTrailingRadius: metrics.radiusLG,
-                    style: .continuous
+        return VStack(spacing: 0) {
+            if isInStyleCustomizeMode {
+                // State B (`PERSONALIZAR`): occupies full fixed bottom height cleanly without bottom dock (matches video 00:16–00:30)
+                StylesPad2DView(
+                    sourceImage: sourceCIImage,
+                    sourceCacheKey: project.id.uuidString,
+                    recipe: $recipe,
+                    isCustomizingPad: $isCustomizingStylePad,
+                    customizeSection: $styleCustomizeSection,
+                    initialForcePadDragging: forcePadDraggingOnAppear,
+                    initialForceTextureRuler: forceTextureRulerOnAppear,
+                    onCommit: commitRecipeChange
                 )
-                .strokeBorder(palette.hairline, lineWidth: metrics.hairline)
+                .padding(.horizontal, metrics.spacingMD)
+                .padding(.top, 10)
+                .padding(.bottom, metrics.spacingXS)
+                .frame(height: metrics.editorStylesWorkspaceHeight, alignment: .top)
+            } else {
+                // State A (`Estilos` Carrossel / `Ajustar` / `Recortar`) + 3-Tab Liquid Glass Dock
+                VStack(spacing: 12) {
+                    Group {
+                        switch selectedTool {
+                        case .styles:
+                            StylesPad2DView(
+                                sourceImage: sourceCIImage,
+                                sourceCacheKey: project.id.uuidString,
+                                recipe: $recipe,
+                                isCustomizingPad: $isCustomizingStylePad,
+                                customizeSection: $styleCustomizeSection,
+                                onCommit: commitRecipeChange
+                            )
+                            .padding(.top, 10)
+
+                        case .adjustments:
+                            AdjustmentsSheet(recipe: $recipe, onCommit: commitRecipeChange)
+                                .padding(.top, 8)
+
+                        case .crop:
+                            CropControlsTray(
+                                imageAspectRatio: effectiveImageAspectRatio,
+                                recipe: $recipe,
+                                onCommit: commitRecipeChange
+                            )
+                            .padding(.top, 8)
+                        }
+                    }
+                    .padding(.horizontal, metrics.spacingMD)
+                    .frame(maxHeight: .infinity, alignment: .top)
+
+                    // 3-Tab Native Liquid Glass Dock (`Estilos` · `Ajustar` · `Recortar`)
+                    bottomThreeTabDock
+                        .padding(.horizontal, metrics.spacingXL)
+                        .padding(.bottom, metrics.spacingSM)
+                }
+                .frame(height: metrics.editorStylesWorkspaceHeight)
             }
-            .ignoresSafeArea(edges: .bottom)
-        )
+        }
+        .animation(.spring(response: 0.32, dampingFraction: 0.82), value: isInStyleCustomizeMode)
+        .animation(.spring(response: 0.30, dampingFraction: 0.84), value: selectedTool)
     }
 
-    private func trayHeight(for tool: EditorToolTab) -> CGFloat {
-        switch tool {
-        case .styles:
-            return isCustomizingStylePad ? 308 : 178
-        case .adjustments:
-            return 222
-        case .crop:
-            return 194
+    private var bottomThreeTabDock: some View {
+        let palette = theme.palette
+
+        return LuminaGlassGroup(spacing: 8) {
+            HStack(spacing: 4) {
+                ForEach(EditorToolTab.allCases) { tool in
+                    let isSelected = (selectedTool == tool)
+                    Button {
+                        Haptics.selection()
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                            if tool != .styles {
+                                isCustomizingStylePad = false
+                            }
+                            selectedTool = tool
+                        }
+                    } label: {
+                        VStack(spacing: 3) {
+                            Image(systemName: tool.iconName)
+                                .font(theme.typography.iconMedium)
+
+                            Text(tool.title)
+                                .font(theme.typography.micro)
+                                .fontWeight(isSelected ? .semibold : .medium)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                        }
+                        .foregroundStyle(isSelected ? palette.textPrimary : palette.textSecondary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                        .background {
+                            if isSelected {
+                                Capsule()
+                                    .fill(palette.glassSelectionFill)
+                                    .matchedGeometryEffect(id: "editorToolPill", in: toolRailNamespace)
+                            }
+                        }
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(tool.title)
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                }
+            }
+            .padding(4)
+            .luminaGlassCapsule(interactive: true)
         }
     }
 

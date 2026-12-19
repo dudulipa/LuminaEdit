@@ -35,24 +35,28 @@ public enum EditorToolTab: String, CaseIterable, Identifiable, Sendable {
     public var title: String {
         switch self {
         case .styles: return "Estilos"
-        case .adjustments: return "Ajustes"
-        case .crop: return "Corte"
+        case .adjustments: return "Ajustar"
+        case .crop: return "Recortar"
         }
     }
 
     public var iconName: String {
         switch self {
-        case .styles: return "circle.grid.3x3"
+        case .styles: return "square.grid.3x3"
         case .adjustments: return "dial.medium"
         case .crop: return "crop.rotate"
         }
     }
 }
 
+/// Deterministic launch scenarios used by CI `simulator-screenshots` to capture every Styles 3 state.
 public enum MockEditorScenario: String, Sendable {
-    case stylesCarousel
-    case stylesPalette
-    case stylesTexture
+    case stylesCarouselSubtons
+    case stylesCarouselAmbiente
+    case stylesPaletteIdle
+    case stylesPaletteDragging
+    case stylesTextureFilmGrain
+    case stylesTextureRuler
     case adjustments
     case crop
     case export
@@ -86,13 +90,26 @@ public struct LaunchConfiguration: Sendable {
 
         let scenario: MockEditorScenario?
         switch value(after: "-mockScenario")?.lowercased() {
-        case "stylescarousel", "styles": scenario = .stylesCarousel
-        case "stylespalette", "stylespad", "palette", "pad": scenario = .stylesPalette
-        case "stylestexture", "texture": scenario = .stylesTexture
-        case "adjustments": scenario = .adjustments
-        case "crop": scenario = .crop
-        case "export": scenario = .export
-        default: scenario = nil
+        case "stylescarouselsubtons", "editor-styles-carousel-subtons", "stylescarousel", "styles":
+            scenario = .stylesCarouselSubtons
+        case "stylescarouselambiente", "editor-styles-carousel-ambiente":
+            scenario = .stylesCarouselAmbiente
+        case "stylespaletteidle", "editor-styles-palette-idle", "stylespalette", "palette":
+            scenario = .stylesPaletteIdle
+        case "stylespalettedragging", "editor-styles-palette-dragging":
+            scenario = .stylesPaletteDragging
+        case "stylestexturefilmgrain", "editor-styles-texture-film-grain", "stylestexture", "texture":
+            scenario = .stylesTextureFilmGrain
+        case "stylestextureruler", "editor-styles-texture-ruler":
+            scenario = .stylesTextureRuler
+        case "adjustments":
+            scenario = .adjustments
+        case "crop":
+            scenario = .crop
+        case "export", "editor-export-sheet":
+            scenario = .export
+        default:
+            scenario = nil
         }
 
         return LaunchConfiguration(

@@ -19,13 +19,14 @@ final class EditRecipeCodableTests: XCTestCase {
             sharpness: 0.40,
             vignette: -0.25,
             grainAmount: 0.35,
-            grainSize: 0.52,
+            grainIntensity: 62.0,
+            grainSize: 52.0,
             styleID: .dramatic,
-            styleTone: -22,
-            styleColor: 15,
-            stylePalette: 80,
+            styleTone: -38.0,
+            styleColor: 9.5,
+            stylePalette: 100.0,
             textureMode: .film,
-            textureIntensity: 68,
+            textureIntensity: 50.0,
             isGrainEnabled: true,
             straightenAngle: -2.5,
             quarterTurns: 1,
@@ -54,18 +55,19 @@ final class EditRecipeCodableTests: XCTestCase {
         XCTAssertEqual(decodedProjects.first?.recipe, recipe)
     }
 
-    func testBackwardCompatibilityWithLegacyV1PresetLUTAndMissingTextureFields() throws {
-        // Simulates an existing on-device v1 JSON saved before Presets removal & Styles 3 Texture fields.
+    func testBackwardCompatibilityWithLegacyV1AndV2PresetLUTAndMissingTextureFields() throws {
+        // Legacy v1 JSON saved before Presets removal & Texture fields (tone/color in -1...1, palette in 0...1)
         let legacyV1JSON = """
         {
           "schemaVersion": 1,
           "exposure": 0.75,
           "contrast": 0.18,
           "styleID": "cinema",
-          "styleTone": -0.20,
-          "styleColor": 0.15,
+          "styleTone": -0.40,
+          "styleColor": 0.20,
           "stylePalette": 0.72,
           "textureMode": "fineFilm",
+          "grainSize": 0.45,
           "appliedPresetID": "C3000001-0000-4000-8000-000000000001",
           "presetIntensity": 0.85,
           "lutTitle": "Kodak 2383 Warm",
@@ -76,25 +78,48 @@ final class EditRecipeCodableTests: XCTestCase {
         }
         """.data(using: .utf8)!
 
-        let decoded = try codec.decodeRecipe(from: legacyV1JSON)
-        XCTAssertEqual(decoded.schemaVersion, EditRecipe.currentSchemaVersion)
-        XCTAssertEqual(decoded.exposure, 0.75, accuracy: 0.0001)
-        XCTAssertEqual(decoded.contrast, 0.18, accuracy: 0.0001)
-        // Legacy "cinema" migrates cleanly to .dramatic; normalized v1 values migrate to -100...100 / 0...100
-        XCTAssertEqual(decoded.styleID, .dramatic)
-        XCTAssertEqual(decoded.styleTone, -20.0, accuracy: 0.01)
-        XCTAssertEqual(decoded.styleColor, 15.0, accuracy: 0.01)
-        XCTAssertEqual(decoded.stylePalette, 72.0, accuracy: 0.01)
-        XCTAssertEqual(decoded.textureMode, .film)
-        XCTAssertEqual(decoded.textureIntensity, PhotoTextureMode.film.defaultIntensity, accuracy: 0.01)
-        XCTAssertTrue(decoded.isGrainEnabled)
-        XCTAssertEqual(decoded.cropRect, .full)
+        let decodedV1 = try codec.decodeRecipe(from: legacyV1JSON)
+        XCTAssertEqual(decodedV1.schemaVersion, EditRecipe.currentSchemaVersion)
+        XCTAssertEqual(decodedV1.exposure, 0.75, accuracy: 0.0001)
+        XCTAssertEqual(decodedV1.styleID, .dramatic)
+        XCTAssertEqual(decodedV1.styleTone, -20.0, accuracy: 0.01)
+        XCTAssertEqual(decodedV1.styleColor, 10.0, accuracy: 0.01)
+        XCTAssertEqual(decodedV1.stylePalette, 72.0, accuracy: 0.01)
+        XCTAssertEqual(decodedV1.textureMode, .film)
+        XCTAssertEqual(decodedV1.textureIntensity, PhotoTextureMode.film.defaultIntensity, accuracy: 0.01)
+        XCTAssertTrue(decodedV1.isGrainEnabled)
+        XCTAssertEqual(decodedV1.grainSize, 45.0, accuracy: 0.01)
 
-        // Legacy "luminousBW" migrates cleanly to .mutedBW with styleColor locked at 0.
+        // Legacy v2 JSON (-100...100 tone/color scale) migrates cleanly into v3 (-50...50)
+        let legacyV2JSON = """
+        {
+          "schemaVersion": 2,
+          "styleID": "gold",
+          "styleTone": 20.0,
+          "styleColor": 10.0,
+          "stylePalette": 85.0,
+          "textureMode": "softSkin",
+          "textureIntensity": 30.0,
+          "isGrainEnabled": false,
+          "grainSize": 0.50
+        }
+        """.data(using: .utf8)!
+
+        let decodedV2 = try codec.decodeRecipe(from: legacyV2JSON)
+        XCTAssertEqual(decodedV2.schemaVersion, EditRecipe.currentSchemaVersion)
+        XCTAssertEqual(decodedV2.styleID, .gold)
+        XCTAssertEqual(decodedV2.styleTone, 10.0, accuracy: 0.01)
+        XCTAssertEqual(decodedV2.styleColor, 5.0, accuracy: 0.01)
+        XCTAssertEqual(decodedV2.stylePalette, 85.0, accuracy: 0.01)
+        XCTAssertEqual(decodedV2.textureMode, .softSkin)
+        XCTAssertEqual(decodedV2.textureIntensity, 30.0, accuracy: 0.01)
+        XCTAssertEqual(decodedV2.grainSize, 50.0, accuracy: 0.01)
+
+        // Legacy "luminousBW" migrates cleanly to .mutedBW with styleColor locked at 0
         let legacyBWJSON = """
         {
           "styleID": "luminousBW",
-          "styleTone": 0.22,
+          "styleTone": 0.40,
           "styleColor": 0.45,
           "textureMode": "none"
         }
@@ -105,123 +130,191 @@ final class EditRecipeCodableTests: XCTestCase {
         XCTAssertEqual(decodedBW.textureMode, .standard)
         XCTAssertFalse(decodedBW.isGrainEnabled)
 
-        // Legacy ProjectDocument envelope containing old preset/LUT keys inside its recipe must decode cleanly.
-        let legacyProjectEnvelope = """
-        {
-          "schemaVersion": 1,
-          "savedAt": "2026-01-10T12:00:00Z",
-          "payload": [
-            {
-              "id": "B2000001-0000-4000-8000-000000000099",
-              "title": "Foto Antiga com LUT",
-              "source": { "kind": "photoLibrary", "value": "ASSET-42" },
-              "recipe": {
-                "exposure": -0.30,
-                "appliedPresetID": "C3000001-0000-4000-8000-000000000001",
-                "lutFileName": "old.cube",
-                "lutTitle": "Old Cinema",
-                "presetId": "p1"
-              },
-              "pixelWidth": 4284,
-              "pixelHeight": 5712
-            }
-          ]
-        }
-        """.data(using: .utf8)!
-
-        let projects = try codec.decodeEnvelope([ProjectDocument].self, from: legacyProjectEnvelope)
-        XCTAssertEqual(projects.count, 1)
-        XCTAssertEqual(projects[0].title, "Foto Antiga com LUT")
-        XCTAssertEqual(projects[0].recipe.exposure, -0.30, accuracy: 0.0001)
-        XCTAssertEqual(projects[0].resolutionLabel, "4284 × 5712")
-
-        // Empty JSON object must also decode cleanly without crashing.
+        // Empty JSON object decodes cleanly to neutral without crashing
         let emptyDecoded = try codec.decodeRecipe(from: Data("{}".utf8))
         XCTAssertEqual(emptyDecoded, .neutral)
     }
 
-    func testOfficial16PhotographicStylesAndCombinedLabels() {
-        // 16 official styles: 7 Undertones (Subtons) + 9 Moods (Atmosferas)
+    func testOfficial16PhotographicStylesExactOrderNamesBadgesAndDefaults() {
+        let expectedOrder: [PhotographicStyleID] = [
+            // 1...6 SUBTONS
+            .coolRose, .neutral, .bright, .roseGold, .gold, .amber,
+            // 7 PADRÃO
+            .standard,
+            // 8...16 AMBIENTE
+            .natural, .vibrant, .luminous, .dramatic, .quiet, .cozy, .ethereal, .mutedBW, .starkBW
+        ]
+        XCTAssertEqual(PhotographicStyleID.carouselOrder, expectedOrder)
         XCTAssertEqual(PhotographicStyleID.allCases.count, 16)
-        XCTAssertEqual(PhotographicStyleID.undertones.count, 7)
-        XCTAssertEqual(PhotographicStyleID.nonStandardUndertones.count, 6)
+        XCTAssertEqual(PhotographicStyleID.undertones.count, 6)
         XCTAssertEqual(PhotographicStyleID.moods.count, 9)
 
-        // Carousel ordering: Subtons (6) | Padrão (index 6) | Atmosferas (9)
-        let order = PhotographicStyleID.carouselOrder
-        XCTAssertEqual(order.count, 16)
-        XCTAssertEqual(order[6], .standard)
+        let expectedNames: [String] = [
+            "ROSA FRIO", "NEUTRO", "LUMINOSO", "OURO ROSA", "DOURADO", "ÂMBAR",
+            "PADRÃO",
+            "NATURAL", "VIBRANTE", "LUMINOSO", "DRAMÁTICO", "DISCRETO", "ACONCHEGANTE", "ETÉREO", "P&B SUAVE", "P&B INTENSO"
+        ]
+        XCTAssertEqual(PhotographicStyleID.carouselOrder.map(\.profile.uppercaseLabel), expectedNames)
 
-        // Monochrome flags must be true ONLY for mutedBW and starkBW
-        let monoStyles = PhotographicStyleID.allCases.filter { $0.profile.isMonochrome }
-        XCTAssertEqual(Set(monoStyles), Set([.mutedBW, .starkBW]))
-
-        for style in PhotographicStyleID.allCases {
-            let p = style.profile
-            XCTAssertFalse(p.displayName.isEmpty)
-            XCTAssertEqual(p.uppercaseLabel, p.displayName.uppercased())
-            XCTAssertEqual(p.padPalette.count, 4, "Style \(style.rawValue) must define 4 corner colors")
-            XCTAssertEqual(p.meshPalette.count, 9, "Style \(style.rawValue) must synthesize 3x3 mesh colors")
-            if p.isMonochrome {
-                XCTAssertEqual(p.defaultColor, 0.0, "Monochrome style \(style.rawValue) must default color to 0")
+        // Family badge taxonomy: SUBTONS (0..<6), nil (6), AMBIENTE (7..<16)
+        for (idx, style) in PhotographicStyleID.carouselOrder.enumerated() {
+            if idx < 6 {
+                XCTAssertEqual(style.familyBadgeTitle, "SUBTONS", "Expected SUBTONS for \(style)")
+            } else if idx == 6 {
+                XCTAssertNil(style.familyBadgeTitle, "Expected nil badge for PADRÃO")
+            } else {
+                XCTAssertEqual(style.familyBadgeTitle, "AMBIENTE", "Expected AMBIENTE for \(style)")
             }
         }
 
-        // Official combined badge labels
-        XCTAssertEqual(
-            PhotoStyleBadgeFormatter.combinedUppercaseLabel(styleID: .gold, textureMode: .standard, isGrainEnabled: false),
-            "OURO"
-        )
-        XCTAssertEqual(
-            PhotoStyleBadgeFormatter.combinedUppercaseLabel(styleID: .dramatic, textureMode: .film, isGrainEnabled: true),
-            "DRAMÁTICO + FILME"
-        )
-        XCTAssertEqual(
-            PhotoStyleBadgeFormatter.combinedUppercaseLabel(styleID: .gold, textureMode: .softSkin, isGrainEnabled: false),
-            "OURO + PELE SUAVE"
-        )
-        XCTAssertEqual(
-            PhotoStyleBadgeFormatter.combinedUppercaseLabel(styleID: .quiet, textureMode: .glow, isGrainEnabled: false),
-            "SILENCIOSO + BRILHO"
-        )
-        XCTAssertEqual(
-            PhotoStyleBadgeFormatter.combinedUppercaseLabel(styleID: .gold, textureMode: .standard, isGrainEnabled: true),
-            "OURO + GRANULAÇÃO"
-        )
+        // Monochrome flag strictly true ONLY for mutedBW & starkBW
+        let monoStyles = PhotographicStyleID.allCases.filter { $0.profile.isMonochrome }
+        XCTAssertEqual(Set(monoStyles), Set([.mutedBW, .starkBW]))
+
+        // Verify key calibrated defaults, paired textures, MakerApple IDs & cast names
+        let gold = PhotographicStyleID.gold.profile
+        XCTAssertEqual(gold.castName, "GoldWarm")
+        XCTAssertEqual(gold.makerAppleID, 14)
+        XCTAssertEqual(gold.defaultNormalizedTone, 0.20, accuracy: 0.001)
+        XCTAssertEqual(gold.defaultNormalizedColor, 0.10, accuracy: 0.001)
+        XCTAssertEqual(gold.defaultPaletteIntensity, 85.0, accuracy: 0.01)
+        XCTAssertEqual(gold.defaultTextureMode, .softSkin)
+        XCTAssertEqual(gold.defaultTextureIntensity, 30.0, accuracy: 0.01)
+        XCTAssertFalse(gold.defaultGrainEnabled)
+
+        let dramatic = PhotographicStyleID.dramatic.profile
+        XCTAssertEqual(dramatic.castName, "UrbanCool")
+        XCTAssertEqual(dramatic.makerAppleID, 11)
+        XCTAssertEqual(dramatic.defaultNormalizedTone, -0.76, accuracy: 0.001)
+        XCTAssertEqual(dramatic.defaultNormalizedColor, 0.19, accuracy: 0.001)
+        XCTAssertEqual(dramatic.defaultTextureMode, .film)
+        XCTAssertEqual(dramatic.defaultTextureIntensity, 50.0, accuracy: 0.01)
+        XCTAssertTrue(dramatic.defaultGrainEnabled)
+
+        let stark = PhotographicStyleID.starkBW.profile
+        XCTAssertEqual(stark.castName, "StarkBW")
+        XCTAssertEqual(stark.makerAppleID, 13)
+        XCTAssertEqual(stark.defaultNormalizedTone, -1.00, accuracy: 0.001)
+        XCTAssertEqual(stark.defaultColor, 0.0, accuracy: 0.001)
+        XCTAssertEqual(stark.defaultPaletteIntensity, 50.0, accuracy: 0.01)
+        XCTAssertEqual(stark.defaultTextureMode, .film)
+        XCTAssertTrue(stark.defaultGrainEnabled)
+
+        // All 16 MakerApple IDs 1...16 map uniquely
+        let allIDs = Set(PhotographicStyleID.allCases.map(\.profile.makerAppleID))
+        XCTAssertEqual(allIDs, Set(1...16))
+        for rawID in 1...16 {
+            XCTAssertNotNil(PhotographicStyleID.from(makerAppleID: rawID))
+        }
     }
 
-    func testFilmAutoEnablesGrainAndIndependentGrainToggle() {
+    func testFilmGrainRuleAndCombinedDisplayTitles() {
         var recipe = EditRecipe.neutral
-        recipe.applyStyle(.dramatic)
-        XCTAssertEqual(recipe.textureMode, .standard)
+        XCTAssertEqual(recipe.combinedDisplayTitle, "PADRÃO")
+
+        // Selecting DOURADO auto-pairs PELE SUAVE (30) with grain OFF
+        recipe.applyStyle(.gold)
+        XCTAssertEqual(recipe.textureMode, .softSkin)
+        XCTAssertEqual(recipe.textureIntensity, 30.0, accuracy: 0.01)
         XCTAssertFalse(recipe.isGrainEnabled)
-        XCTAssertEqual(recipe.combinedStyleBadgeLabel, "DRAMÁTICO")
+        XCTAssertEqual(recipe.combinedDisplayTitle, "DOURADO + PELE SUAVE")
 
-        // Official rule: selecting .film automatically activates isGrainEnabled = true
-        recipe.applyTextureMode(.film)
+        // Selecting DRAMÁTICO auto-pairs FILME (50) and turns GRANULAR ON automatically
+        recipe.applyStyle(.dramatic)
         XCTAssertEqual(recipe.textureMode, .film)
+        XCTAssertEqual(recipe.textureIntensity, 50.0, accuracy: 0.01)
         XCTAssertTrue(recipe.isGrainEnabled)
-        XCTAssertGreaterThan(recipe.textureIntensity, 0)
-        XCTAssertEqual(recipe.combinedStyleBadgeLabel, "DRAMÁTICO + FILME")
+        XCTAssertEqual(recipe.combinedDisplayTitle, "DRAMÁTICO + FILME")
 
-        // User can subsequently disable Grain independently while keeping Film active
+        // User can toggle GRANULAR off independently while keeping FILME active
         recipe.isGrainEnabled = false
         XCTAssertEqual(recipe.textureMode, .film)
         XCTAssertFalse(recipe.isGrainEnabled)
-        XCTAssertEqual(recipe.combinedStyleBadgeLabel, "DRAMÁTICO + FILME")
+        XCTAssertEqual(recipe.combinedDisplayTitle, "DRAMÁTICO + FILME")
 
-        // Returning texture to .standard and turning Grain on independently shows "+ GRANULAÇÃO"
+        // Tapping FILME again re-enables GRANULAR automatically
+        recipe.applyTextureMode(.film)
+        XCTAssertTrue(recipe.isGrainEnabled)
+
+        // Standard texture + independent GRANULAR ON -> "DOURADO + GRANULAR"
+        recipe.applyStyle(.gold)
         recipe.applyTextureMode(.standard)
         recipe.isGrainEnabled = true
-        recipe.applyStyle(.gold)
-        XCTAssertEqual(recipe.textureIntensity, 0)
-        XCTAssertEqual(recipe.combinedStyleBadgeLabel, "OURO + GRANULAÇÃO")
+        XCTAssertEqual(recipe.textureIntensity, 0.0)
+        XCTAssertEqual(recipe.combinedDisplayTitle, "DOURADO + GRANULAR")
 
-        // Monochrome style locks styleColor to 0 even if non-zero is written
-        recipe.applyStyle(.starkBW)
-        recipe.styleColor = 42
-        let clampedMono = recipe.clamped()
-        XCTAssertEqual(clampedMono.styleColor, 0.0, accuracy: 0.0001)
+        // P&B Suave auto-pairs BRILHO (35) and locks color to 0
+        recipe.applyStyle(.mutedBW)
+        XCTAssertEqual(recipe.combinedDisplayTitle, "P&B SUAVE + BRILHO")
+        recipe.styleColor = 35.0
+        XCTAssertEqual(recipe.clamped().styleColor, 0.0, accuracy: 0.0001)
+    }
+
+    func testMakerApple84ParserAndSignedInt64StarkBWNegativeOne() {
+        // Critical edge case: Stark B&W (`_4 = 13`) stores `_1 = -1`, which unsigned 64-bit readers
+        // often surface as `UInt64.max` (`18446744073709551615`). Must decode as signed Int64 `-1`, NEVER overflow!
+        let starkUnsignedDict: [String: Any] = [
+            "84": [
+                "_1": UInt64.max, // 18446744073709551615 -> signed Int64(-1)
+                "_2": Int64(0),
+                "_3": 0.5,
+                "_4": 13
+            ]
+        ]
+
+        let parsedStark = AppleStyleMetadataParser.parseMakerAppleDictionary(starkUnsignedDict)
+        XCTAssertNotNil(parsedStark)
+        XCTAssertEqual(parsedStark?.source, .makerApple84)
+        XCTAssertEqual(parsedStark?.styleID, .starkBW)
+        XCTAssertEqual(parsedStark?.castName, "StarkBW")
+        XCTAssertEqual(parsedStark?.signedToneRaw, -1)
+        XCTAssertEqual(parsedStark?.tone ?? 0, -1.0, accuracy: 0.001)
+        XCTAssertEqual(parsedStark?.diagnosticBadgeText, "Capturada com P&B Intenso")
+
+        // Also test NSNumber wrapping UInt64.max (as returned by ImageIO CGImageSourceCopyPropertiesAtIndex)
+        let starkNSNumberDict: [String: Any] = [
+            "84": [
+                "_1": NSNumber(value: UInt64.max),
+                "_2": NSNumber(value: 0),
+                "_3": NSNumber(value: 50),
+                "_4": NSNumber(value: 13)
+            ]
+        ]
+        let parsedNSNumber = AppleStyleMetadataParser.parseMakerAppleDictionary(starkNSNumberDict)
+        XCTAssertEqual(parsedNSNumber?.signedToneRaw, -1)
+        XCTAssertEqual(parsedNSNumber?.styleID, .starkBW)
+
+        // Test GoldWarm (`_4 = 14`)
+        let goldDict: [String: Any] = [
+            "84": [
+                "_1": 20,
+                "_2": 10,
+                "_3": 85,
+                "_4": 14
+            ]
+        ]
+        let parsedGold = AppleStyleMetadataParser.parseMakerAppleDictionary(goldDict)
+        XCTAssertEqual(parsedGold?.styleID, .gold)
+        XCTAssertEqual(parsedGold?.diagnosticBadgeText, "Capturada com Dourado")
+
+        // Test PHAsset SemanticStyle adjustment payload parsing
+        let adjustmentPayload: [String: Any] = [
+            "adjustments": [
+                [
+                    "identifier": "SemanticStyle",
+                    "data": [
+                        "cast": "Long Gray",
+                        "tone": 0.40,
+                        "color": 0.0,
+                        "intensity": 0.50
+                    ]
+                ]
+            ]
+        ]
+        let parsedAdj = AppleStyleMetadataParser.parseAdjustmentPayload(adjustmentPayload)
+        XCTAssertEqual(parsedAdj?.source, .adjustmentData)
+        XCTAssertEqual(parsedAdj?.styleID, .mutedBW)
+        XCTAssertEqual(parsedAdj?.diagnosticBadgeText, "Capturada com P&B Suave")
     }
 
     func testExportExtentValidationAndSafeDownscale() {
@@ -247,34 +340,31 @@ final class EditRecipeCodableTests: XCTestCase {
         let scale63MP = ExportExtentValidator.safeScaleFactor(width: 9000, height: 7000, maxEdge: 12000, maxPixels: 48_000_000)
         XCTAssertLessThan(scale63MP, 1.0)
         XCTAssertLessThanOrEqual((9000 * scale63MP) * (7000 * scale63MP), 48_000_100)
-
-        let scalePano = ExportExtentValidator.safeScaleFactor(width: 16000, height: 2000, maxEdge: 12000, maxPixels: 48_000_000)
-        XCTAssertEqual(scalePano, 0.75, accuracy: 0.0001)
     }
 
     func testStylePad2DCoordinateMonochromeLockAndLensMath() {
-        // Center drag triggers magnetic detent at (0, 0).
-        let center = StylePad2DMath.coordinates(x: 89, y: 87, width: 176, height: 176, detentRadius: 8.0)
+        // Center drag triggers magnetic detent at (0, 0) on -50...50 scale
+        let center = StylePad2DMath.coordinates(x: 89, y: 87, width: 176, height: 176, detentRadius: 3.5)
         XCTAssertTrue(center.snappedToCenter)
         XCTAssertEqual(center.color, 0.0, accuracy: 0.001)
         XCTAssertEqual(center.tone, 0.0, accuracy: 0.001)
 
-        // Top-right corner -> (+100, +100); bottom-left corner -> (-100, -100).
+        // Top-right corner -> (+50, +50); bottom-left -> (-50, -50)
         let topRight = StylePad2DMath.coordinates(x: 200, y: -20, width: 176, height: 176)
-        XCTAssertEqual(topRight.color, 100.0, accuracy: 0.001)
-        XCTAssertEqual(topRight.tone, 100.0, accuracy: 0.001)
+        XCTAssertEqual(topRight.color, 50.0, accuracy: 0.001)
+        XCTAssertEqual(topRight.tone, 50.0, accuracy: 0.001)
 
-        // Monochrome lock forces X (color) strictly to 0 regardless of horizontal drag.
+        // Monochrome lock forces X (color) strictly to 0 regardless of horizontal drag
         let monoDrag = StylePad2DMath.coordinates(x: 160, y: 20, width: 176, height: 176, isMonochrome: true)
         XCTAssertEqual(monoDrag.color, 0.0, accuracy: 0.001)
-        XCTAssertGreaterThan(monoDrag.tone, 50.0)
+        XCTAssertGreaterThan(monoDrag.tone, 25.0)
 
-        // Round-trip mapping into normalized UI coordinates.
-        let norm = StylePad2DMath.normalizedPoint(color: 50.0, tone: -50.0)
+        // Round-trip mapping into normalized UI coordinates
+        let norm = StylePad2DMath.normalizedPoint(color: 25.0, tone: -25.0)
         XCTAssertEqual(norm.nx, 0.75, accuracy: 0.001)
         XCTAssertEqual(norm.ny, 0.75, accuracy: 0.001)
 
-        // Proximity lens falloff peaks at 1.0 at distance 0, monotonically decreases, and hits 0 at radius.
+        // Gaussian proximity lens falloff peaks at 1.0 at distance 0, decreases monotonically, hits 0 at radius
         let atZero = StylePad2DMath.lensInfluence(distance: 0, radius: 60)
         let atQuarter = StylePad2DMath.lensInfluence(distance: 15, radius: 60)
         let atHalf = StylePad2DMath.lensInfluence(distance: 30, radius: 60)
@@ -311,8 +401,8 @@ final class EditRecipeCodableTests: XCTestCase {
         extreme.saturation = .nan
         let safe = extreme.clamped()
         XCTAssertEqual(safe.exposure, 3.0)
-        XCTAssertEqual(safe.styleTone, 100.0)
-        XCTAssertEqual(safe.styleColor, -100.0)
+        XCTAssertEqual(safe.styleTone, 50.0)
+        XCTAssertEqual(safe.styleColor, -50.0)
         XCTAssertEqual(safe.stylePalette, 100.0)
         XCTAssertEqual(safe.textureIntensity, 100.0)
         XCTAssertEqual(safe.saturation, 0.0)

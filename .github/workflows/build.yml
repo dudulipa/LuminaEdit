@@ -24,10 +24,17 @@ jobs:
         run: |
           set -euo pipefail
           echo "Checking Shared/ import isolation..."
-          BAD_IMPORTS=$(grep -rnE '^import[[:space:]]+(UIKit|SwiftUI|CoreImage|Metal|MetalKit|Photos|PhotosUI|SwiftData)' Shared/ || true)
+          BAD_IMPORTS=$(grep -rnE '^import[[:space:]]+(UIKit|SwiftUI|CoreImage|Metal|MetalKit|Photos|PhotosUI|Vision|SwiftData)' Shared/ || true)
           if [ -n "$BAD_IMPORTS" ]; then
             echo "Forbidden imports found in Shared/:"
             echo "$BAD_IMPORTS"
+            exit 1
+          fi
+          echo "Checking Phone/ for forbidden PhotosPicker Data.self transcoding..."
+          BAD_PICKER=$(grep -rnE 'loadTransferable\(type:[[:space:]]*Data\.self\)' Phone/ || true)
+          if [ -n "$BAD_PICKER" ]; then
+            echo "Forbidden loadTransferable(type: Data.self) found in Phone/:"
+            echo "$BAD_PICKER"
             exit 1
           fi
           echo "Checking Info.plist for forbidden UIDesignRequiresCompatibility..."
@@ -281,25 +288,25 @@ jobs:
           capture "02_home_darkGray" "dark" "home" "darkGray"
           capture "03_home_megaDark" "dark" "home" "megaDark"
 
-          # Device Gallery & Edits Library
-          capture "04_device_darkGray" "dark" "device" "darkGray"
-          capture "05_edits_darkGray" "dark" "edits" "darkGray"
-
-          # Editor Scenarios (Styles Carousel, Styles Palette Pad, Styles Texture, Adjustments, Crop, Simplified Export)
-          capture "06_editor_styles_carousel_darkGray" "dark" "editor" "darkGray" "stylesCarousel"
-          capture "07_editor_styles_carousel_light" "light" "editor" "light" "stylesCarousel"
-          capture "08_editor_styles_palette_darkGray" "dark" "editor" "darkGray" "stylesPalette"
-          capture "09_editor_styles_palette_light" "light" "editor" "light" "stylesPalette"
-          capture "10_editor_styles_texture_darkGray" "dark" "editor" "darkGray" "stylesTexture"
-          capture "11_editor_styles_texture_light" "light" "editor" "light" "stylesTexture"
-          capture "12_editor_adjustments_darkGray" "dark" "editor" "darkGray" "adjustments"
-          capture "13_editor_crop_megaDark" "dark" "editor" "megaDark" "crop"
-          capture "14_editor_export_darkGray" "dark" "editor" "darkGray" "export"
+          # Photographic Styles 3 Scenarios (Light, Dark Gray, Mega Dark)
+          capture "04_editor-styles-carousel-subtons_light" "light" "editor" "light" "editor-styles-carousel-subtons"
+          capture "05_editor-styles-carousel-subtons_darkGray" "dark" "editor" "darkGray" "editor-styles-carousel-subtons"
+          capture "06_editor-styles-carousel-ambiente_light" "light" "editor" "light" "editor-styles-carousel-ambiente"
+          capture "07_editor-styles-carousel-ambiente_megaDark" "dark" "editor" "megaDark" "editor-styles-carousel-ambiente"
+          capture "08_editor-styles-palette-idle_light" "light" "editor" "light" "editor-styles-palette-idle"
+          capture "09_editor-styles-palette-idle_darkGray" "dark" "editor" "darkGray" "editor-styles-palette-idle"
+          capture "10_editor-styles-palette-dragging_light" "light" "editor" "light" "editor-styles-palette-dragging"
+          capture "11_editor-styles-palette-dragging_darkGray" "dark" "editor" "darkGray" "editor-styles-palette-dragging"
+          capture "12_editor-styles-texture-film-grain_light" "light" "editor" "light" "editor-styles-texture-film-grain"
+          capture "13_editor-styles-texture-film-grain_darkGray" "dark" "editor" "darkGray" "editor-styles-texture-film-grain"
+          capture "14_editor-styles-texture-ruler_light" "light" "editor" "light" "editor-styles-texture-ruler"
+          capture "15_editor-styles-texture-ruler_megaDark" "dark" "editor" "megaDark" "editor-styles-texture-ruler"
+          capture "16_editor-export-sheet_darkGray" "dark" "editor" "darkGray" "editor-export-sheet"
 
           # Accessibility Dynamic Type (UICTContentSizeCategoryAccessibilityL)
           xcrun simctl ui "$SIM_UDID" content_size accessibility-large
-          capture "15_a11y_home_darkGray" "dark" "home" "darkGray"
-          capture "16_a11y_editor_adjustments_darkGray" "dark" "editor" "darkGray" "adjustments"
+          capture "17_a11y_editor-styles-carousel-subtons_darkGray" "dark" "editor" "darkGray" "editor-styles-carousel-subtons"
+          capture "18_a11y_home_darkGray" "dark" "home" "darkGray"
 
           ls -lh screenshots/
 

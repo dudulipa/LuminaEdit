@@ -80,10 +80,11 @@ public enum AspectRatioPreset: String, Codable, CaseIterable, Identifiable, Send
     }
 }
 
-/// Complete non-destructive editing recipe. Versioned (`schemaVersion = 2`) and backward-compatible
-/// across sideload updates (`xtool`), migrating legacy v1 normalized style ranges and ignoring removed preset/LUT keys.
+/// Complete non-destructive editing recipe. Versioned (`schemaVersion = 3`) and backward-compatible
+/// across weekly sideload updates (`xtool`), migrating v1 (`-1...1`) and v2 (`-100...100`) style scales
+/// to Photographic Styles 3 (`-50...+50` UI / `-1...1` normalized) and ignoring removed preset/LUT keys.
 public struct EditRecipe: Codable, Equatable, Hashable, Sendable {
-    public static let currentSchemaVersion = 2
+    public static let currentSchemaVersion = 3
 
     public var schemaVersion: Int
 
@@ -104,17 +105,18 @@ public struct EditRecipe: Codable, Equatable, Hashable, Sendable {
     // MARK: - Detail
     public var sharpness: Double        // 0.0 ... +1.0
     public var vignette: Double         // -1.0 ... +1.0
-    public var grainAmount: Double      // 0.0 ... +1.0 (fine detail slider when grain enabled)
-    public var grainSize: Double        // 0.0 ... +1.0
+    public var grainAmount: Double      // 0.0 ... +1.0 (optional detail tab override)
+    public var grainIntensity: Double   // 0.0 ... 100.0 (default 50.0 when isGrainEnabled)
+    public var grainSize: Double        // 0.0 ... 100.0 (default 50.0)
 
     // MARK: - Photographic Styles 3 & Texture
     public var styleID: PhotographicStyleID
-    public var styleTone: Double        // -100.0 ... +100.0 (Pad Y)
-    public var styleColor: Double       // -100.0 ... +100.0 (Pad X; locked to 0 when monochrome)
-    public var stylePalette: Double     // 0.0 ... 100.0 (Intensity)
+    public var styleTone: Double        // -50.0 ... +50.0 UI (normalized -1.0 ... +1.0)
+    public var styleColor: Double       // -50.0 ... +50.0 UI (normalized -1.0 ... +1.0; locked to 0 when monochrome)
+    public var stylePalette: Double     // 0.0 ... 100.0 UI (normalized 0.0 ... 1.0)
     public var textureMode: PhotoTextureMode
     public var textureIntensity: Double // 0.0 ... 100.0
-    public var isGrainEnabled: Bool     // Independent grain toggle (auto-enabled when choosing `.film`)
+    public var isGrainEnabled: Bool     // Independent toggle ON/OFF (auto-enabled on `.film` or film-paired styles)
 
     // MARK: - Geometry
     public var straightenAngle: Double  // -45.0 ... +45.0 degrees
@@ -139,11 +141,12 @@ public struct EditRecipe: Codable, Equatable, Hashable, Sendable {
         sharpness: Double = 0.0,
         vignette: Double = 0.0,
         grainAmount: Double = 0.0,
-        grainSize: Double = 0.35,
+        grainIntensity: Double = 50.0,
+        grainSize: Double = 50.0,
         styleID: PhotographicStyleID = .standard,
         styleTone: Double = 0.0,
         styleColor: Double = 0.0,
-        stylePalette: Double = 50.0,
+        stylePalette: Double = 100.0,
         textureMode: PhotoTextureMode = .standard,
         textureIntensity: Double = 0.0,
         isGrainEnabled: Bool = false,
@@ -168,6 +171,7 @@ public struct EditRecipe: Codable, Equatable, Hashable, Sendable {
         self.sharpness = sharpness
         self.vignette = vignette
         self.grainAmount = grainAmount
+        self.grainIntensity = grainIntensity
         self.grainSize = grainSize
         self.styleID = styleID
         self.styleTone = styleTone
@@ -190,7 +194,7 @@ public struct EditRecipe: Codable, Equatable, Hashable, Sendable {
         case schemaVersion
         case exposure, contrast, highlights, shadows, whites, blacks
         case temperature, tint, vibrance, saturation
-        case sharpness, vignette, grainAmount, grainSize
+        case sharpness, vignette, grainAmount, grainIntensity, grainSize
         case styleID, styleTone, styleColor, stylePalette
         case textureMode, textureIntensity, isGrainEnabled
         case straightenAngle, quarterTurns, flipHorizontal, flipVertical, aspectRatio, cropRect
@@ -198,7 +202,7 @@ public struct EditRecipe: Codable, Equatable, Hashable, Sendable {
 
     /// Backward-compatible decoder:
     /// - Silently ignores removed legacy preset/LUT keys (`appliedPresetID`, `presetIntensity`, `lutTitle`, `lutFileName`, `lutId`, `presetId`).
-    /// - Seamlessly migrates v1 JSON (`schemaVersion == 1` or absent) where style values were stored in `-1...1` / `0...1`.
+    /// - Migrates v1 (`-1...1` / `0...1`) and v2 (`-100...100` / `0...1` grainSize) cleanly to v3 (`-50...50` / `0...100`).
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let decodedVersion = try c.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? 1
@@ -218,9 +222,23 @@ public struct EditRecipe: Codable, Equatable, Hashable, Sendable {
 
         self.sharpness = try c.decodeIfPresent(Double.self, forKey: .sharpness) ?? 0.0
         self.vignette = try c.decodeIfPresent(Double.self, forKey: .vignette) ?? 0.0
+
         let decodedGrainAmount = try c.decodeIfPresent(Double.self, forKey: .grainAmount) ?? 0.0
         self.grainAmount = decodedGrainAmount
-        self.grainSize = try c.decodeIfPresent(Double.self, forKey: .grainSize) ?? 0.35
+
+        let decodedGrainIntensity = try c.decodeIfPresent(Double.self, forKey: .grainIntensity)
+        self.grainIntensity = decodedGrainIntensity ?? (decodedGrainAmount > 0.01 ? min(100.0, decodedGrainAmount * 100.0) : 50.0)
+
+        let rawGrainSize = try c.decodeIfPresent(Double.self, forKey: .grainSize)
+        if let rawGrainSize {
+            if decodedVersion < 3 && rawGrainSize <= 1.0 {
+                self.grainSize = rawGrainSize * 100.0
+            } else {
+                self.grainSize = rawGrainSize
+            }
+        } else {
+            self.grainSize = 50.0
+        }
 
         let decodedStyle = try c.decodeIfPresent(PhotographicStyleID.self, forKey: .styleID) ?? .standard
         self.styleID = decodedStyle
@@ -230,19 +248,24 @@ public struct EditRecipe: Codable, Equatable, Hashable, Sendable {
         let rawPalette = try c.decodeIfPresent(Double.self, forKey: .stylePalette)
 
         if decodedVersion < 2 {
-            // Migrate legacy v1 normalized (-1...1 / 0...1) values into v2 (-100...100 / 0...100)
-            self.styleTone = abs(rawTone) <= 1.0 ? rawTone * 100.0 : rawTone
-            let migratedColor = abs(rawColor) <= 1.0 ? rawColor * 100.0 : rawColor
+            // Migrate legacy v1 normalized (-1...1 / 0...1) values into v3 (-50...50 / 0...100)
+            self.styleTone = abs(rawTone) <= 1.0 ? rawTone * 50.0 : max(-50.0, min(50.0, rawTone * 0.5))
+            let migratedColor = abs(rawColor) <= 1.0 ? rawColor * 50.0 : max(-50.0, min(50.0, rawColor * 0.5))
             self.styleColor = decodedStyle.profile.isMonochrome ? 0.0 : migratedColor
             if let rawPalette {
                 self.stylePalette = rawPalette <= 1.0 ? rawPalette * 100.0 : rawPalette
             } else {
-                self.stylePalette = 50.0
+                self.stylePalette = decodedStyle.profile.defaultPaletteIntensity
             }
+        } else if decodedVersion == 2 {
+            // Migrate v2 (-100...100) tone/color into v3 (-50...50)
+            self.styleTone = rawTone * 0.5
+            self.styleColor = decodedStyle.profile.isMonochrome ? 0.0 : (rawColor * 0.5)
+            self.stylePalette = rawPalette ?? decodedStyle.profile.defaultPaletteIntensity
         } else {
             self.styleTone = rawTone
             self.styleColor = decodedStyle.profile.isMonochrome ? 0.0 : rawColor
-            self.stylePalette = rawPalette ?? 50.0
+            self.stylePalette = rawPalette ?? decodedStyle.profile.defaultPaletteIntensity
         }
 
         let decodedTexture = try c.decodeIfPresent(PhotoTextureMode.self, forKey: .textureMode) ?? .standard
@@ -271,16 +294,19 @@ public struct EditRecipe: Codable, Equatable, Hashable, Sendable {
 
     // MARK: - Style & Texture Domain Rules
 
-    /// Applies a new photographic style with its official defaults (locking `styleColor = 0` for monochrome).
+    /// Selecting a style in the carousel loads its calibrated base values AND paired default texture & grain.
     public mutating func applyStyle(_ style: PhotographicStyleID) {
         let profile = style.profile
         styleID = style
         styleTone = profile.defaultTone
         styleColor = profile.isMonochrome ? 0.0 : profile.defaultColor
         stylePalette = profile.defaultPaletteIntensity
+        textureMode = profile.defaultTextureMode
+        textureIntensity = profile.defaultTextureIntensity
+        isGrainEnabled = profile.defaultGrainEnabled
     }
 
-    /// Official rule: selecting `.film` automatically turns on `isGrainEnabled = true`
+    /// Official rule: selecting `.film` automatically activates `isGrainEnabled = true`
     /// while keeping `isGrainEnabled` independently toggleable afterward.
     public mutating func applyTextureMode(_ mode: PhotoTextureMode) {
         textureMode = mode
@@ -296,31 +322,38 @@ public struct EditRecipe: Codable, Equatable, Hashable, Sendable {
         }
     }
 
-    /// Resets style tone/color/palette/texture/grain back to the active style's clean defaults.
+    /// Resets style tone/color/palette/texture/grain back to the active style's paired defaults.
     public mutating func resetStyleCustomization() {
         let profile = styleID.profile
         styleTone = profile.defaultTone
         styleColor = profile.isMonochrome ? 0.0 : profile.defaultColor
         stylePalette = profile.defaultPaletteIntensity
-        textureMode = .standard
-        textureIntensity = 0.0
-        isGrainEnabled = false
+        textureMode = profile.defaultTextureMode
+        textureIntensity = profile.defaultTextureIntensity
+        isGrainEnabled = profile.defaultGrainEnabled
     }
 
-    /// Official combined uppercase style badge label (e.g. `"OURO"`, `"DRAMÁTICO + FILME"`, `"OURO + GRANULAÇÃO"`).
-    public var combinedStyleBadgeLabel: String {
-        PhotoStyleBadgeFormatter.combinedUppercaseLabel(
+    /// Official combined uppercase title (e.g. `"PADRÃO"`, `"DOURADO + PELE SUAVE"`, `"DRAMÁTICO + FILME"`, `"DOURADO + GRANULAR"`).
+    public var combinedDisplayTitle: String {
+        PhotoStyleBadgeFormatter.combinedDisplayTitle(
             styleID: styleID,
             textureMode: textureMode,
             isGrainEnabled: isGrainEnabled
         )
     }
 
-    /// Normalized (`-1...1` / `0...1`) helpers for the GPU optical pipeline.
-    public var normalizedStyleTone: Double { min(max(styleTone / 100.0, -1.0), 1.0) }
-    public var normalizedStyleColor: Double { styleID.profile.isMonochrome ? 0.0 : min(max(styleColor / 100.0, -1.0), 1.0) }
+    /// Alias preserved for source compatibility.
+    public var combinedStyleBadgeLabel: String {
+        combinedDisplayTitle
+    }
+
+    /// Normalized (`-1...1` / `0...1`) helpers for the 5-layer GPU optical pipeline.
+    public var normalizedStyleTone: Double { min(max(styleTone / 50.0, -1.0), 1.0) }
+    public var normalizedStyleColor: Double { styleID.profile.isMonochrome ? 0.0 : min(max(styleColor / 50.0, -1.0), 1.0) }
     public var normalizedStylePalette: Double { min(max(stylePalette / 100.0, 0.0), 1.0) }
     public var normalizedTextureIntensity: Double { min(max(textureIntensity / 100.0, 0.0), 1.0) }
+    public var normalizedGrainIntensity: Double { min(max(grainIntensity / 100.0, 0.0), 1.0) }
+    public var normalizedGrainSize: Double { min(max(grainSize / 100.0, 0.0), 1.0) }
 
     public var hasPhotographicEdits: Bool {
         let eps = 0.001
@@ -365,14 +398,14 @@ public struct EditRecipe: Codable, Equatable, Hashable, Sendable {
         if textureMode != .standard {
             tags.append(textureMode.displayName)
         } else if isGrainEnabled || grainAmount >= 0.05 {
-            tags.append("Granulação")
+            tags.append("Granular")
         }
         if abs(exposure) >= 0.05 {
             let sign = exposure >= 0 ? "+" : ""
             tags.append(String(format: "%@%.1f EV", sign, exposure))
         }
         if hasGeometryEdits {
-            tags.append(aspectRatio == .original ? "Corte" : aspectRatio.displayName)
+            tags.append(aspectRatio == .original ? "Recortar" : aspectRatio.displayName)
         }
         return tags
     }
@@ -398,10 +431,11 @@ public struct EditRecipe: Codable, Equatable, Hashable, Sendable {
         r.sharpness = safeClamp(r.sharpness, min: 0.0, max: 1.0)
         r.vignette = safeClamp(r.vignette, min: -1.0, max: 1.0)
         r.grainAmount = safeClamp(r.grainAmount, min: 0.0, max: 1.0)
-        r.grainSize = safeClamp(r.grainSize, min: 0.0, max: 1.0, fallback: 0.35)
-        r.styleTone = safeClamp(r.styleTone, min: -100.0, max: 100.0)
-        r.styleColor = r.styleID.profile.isMonochrome ? 0.0 : safeClamp(r.styleColor, min: -100.0, max: 100.0)
-        r.stylePalette = safeClamp(r.stylePalette, min: 0.0, max: 100.0, fallback: 50.0)
+        r.grainIntensity = safeClamp(r.grainIntensity, min: 0.0, max: 100.0, fallback: 50.0)
+        r.grainSize = safeClamp(r.grainSize, min: 0.0, max: 100.0, fallback: 50.0)
+        r.styleTone = safeClamp(r.styleTone, min: -50.0, max: 50.0)
+        r.styleColor = r.styleID.profile.isMonochrome ? 0.0 : safeClamp(r.styleColor, min: -50.0, max: 50.0)
+        r.stylePalette = safeClamp(r.stylePalette, min: 0.0, max: 100.0, fallback: r.styleID.profile.defaultPaletteIntensity)
         r.textureIntensity = r.textureMode == .standard ? 0.0 : safeClamp(r.textureIntensity, min: 0.0, max: 100.0, fallback: r.textureMode.defaultIntensity)
         r.straightenAngle = safeClamp(r.straightenAngle, min: -45.0, max: 45.0)
         r.quarterTurns = ((r.quarterTurns % 4) + 4) % 4

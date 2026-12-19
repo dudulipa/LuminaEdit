@@ -8,6 +8,8 @@ public struct EditorLaunchRequest: Identifiable, Equatable {
     public let initialTool: EditorToolTab
     public let openStylePadImmediately: Bool
     public let initialStyleSection: StyleCustomizeSection
+    public let forcePadDraggingImmediately: Bool
+    public let forceTextureRulerImmediately: Bool
     public let openExportImmediately: Bool
 
     public init(
@@ -15,17 +17,21 @@ public struct EditorLaunchRequest: Identifiable, Equatable {
         initialTool: EditorToolTab = .styles,
         openStylePadImmediately: Bool = false,
         initialStyleSection: StyleCustomizeSection = .palette,
+        forcePadDraggingImmediately: Bool = false,
+        forceTextureRulerImmediately: Bool = false,
         openExportImmediately: Bool = false
     ) {
         self.project = project
         self.initialTool = initialTool
         self.openStylePadImmediately = openStylePadImmediately
         self.initialStyleSection = initialStyleSection
+        self.forcePadDraggingImmediately = forcePadDraggingImmediately
+        self.forceTextureRulerImmediately = forceTextureRulerImmediately
         self.openExportImmediately = openExportImmediately
     }
 }
 
-/// Root navigation shell featuring a clean, translucent native iOS 26 Liquid Glass floating dock.
+/// Root navigation shell featuring a clean, translucent native iOS 26+ Liquid Glass floating dock.
 public struct MainTabShell: View {
     @Environment(ThemeManager.self) private var theme
     @Environment(PhotoLibraryService.self) private var photoService
@@ -51,7 +57,6 @@ public struct MainTabShell: View {
         ZStack(alignment: .bottom) {
             palette.canvas.ignoresSafeArea()
 
-            // Active primary view
             Group {
                 switch selectedTab {
                 case .home:
@@ -88,7 +93,6 @@ public struct MainTabShell: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            // Subtle bottom fade so scrolling content glides cleanly beneath the floating Liquid Glass dock
             LinearGradient(
                 colors: [palette.canvas.opacity(0), palette.canvas.opacity(0.84)],
                 startPoint: .top,
@@ -108,6 +112,8 @@ public struct MainTabShell: View {
                 initialTool: request.initialTool,
                 openStylePadOnAppear: request.openStylePadImmediately,
                 initialStyleSection: request.initialStyleSection,
+                forcePadDraggingOnAppear: request.forcePadDraggingImmediately,
+                forceTextureRulerOnAppear: request.forceTextureRulerImmediately,
                 openExportOnAppear: request.openExportImmediately,
                 onDismiss: {
                     activeEditorRequest = nil
@@ -121,8 +127,7 @@ public struct MainTabShell: View {
         .onChange(of: quickPickerItem) { _, newItem in
             guard let newItem else { return }
             Task {
-                if let data = try? await newItem.loadTransferable(type: Data.self),
-                   let doc = repository.importPickedImageData(data, suggestedTitle: "Foto da Fototeca") {
+                if let doc = await PhotoIngestionService.importPickerItem(newItem, into: repository, suggestedTitle: "Foto da Fototeca") {
                     activeEditorRequest = EditorLaunchRequest(project: doc, initialTool: .styles)
                 }
                 quickPickerItem = nil
@@ -131,41 +136,105 @@ public struct MainTabShell: View {
         .onAppear {
             if !didApplyInitialEditorLaunch && launchConfig.openEditorOnLaunch {
                 didApplyInitialEditorLaunch = true
-                let seedProject = repository.projects.first ?? repository.openOrCreateProject(
-                    title: "Cordilheira ao Poente",
-                    source: .mockAsset(id: "alpine_dusk")
-                )
-                let tool: EditorToolTab
-                var showStylePad = false
-                var styleSection: StyleCustomizeSection = .palette
-                var showExport = false
-                switch launchConfig.mockScenario {
-                case .stylesCarousel:
-                    tool = .styles
-                case .stylesPalette:
-                    tool = .styles
-                    showStylePad = true
-                    styleSection = .palette
-                case .stylesTexture:
-                    tool = .styles
-                    showStylePad = true
-                    styleSection = .texture
-                case .crop:
-                    tool = .crop
-                case .export:
-                    tool = .styles
-                    showExport = true
-                case .adjustments, .none:
-                    tool = .adjustments
-                }
-                activeEditorRequest = EditorLaunchRequest(
-                    project: seedProject,
-                    initialTool: tool,
-                    openStylePadImmediately: showStylePad,
-                    initialStyleSection: styleSection,
-                    openExportImmediately: showExport
-                )
+                activeEditorRequest = makeScenarioLaunchRequest(for: launchConfig.mockScenario)
             }
+        }
+    }
+
+    private func makeScenarioLaunchRequest(for scenario: MockEditorScenario?) -> EditorLaunchRequest {
+        var seedProject = repository.projects.first ?? repository.openOrCreateProject(
+            title: "Cordilheira ao Poente",
+            source: .mockAsset(id: "alpine_dusk")
+        )
+
+        switch scenario {
+        case .stylesCarouselSubtons:
+            // SUBTONS + DOURADO + PELE SUAVE
+            var r = EditRecipe.neutral
+            r.applyStyle(.gold)
+            seedProject.recipe = r
+            return EditorLaunchRequest(project: seedProject, initialTool: .styles)
+
+        case .stylesCarouselAmbiente:
+            // AMBIENTE + DRAMÁTICO + FILME
+            var r = EditRecipe.neutral
+            r.applyStyle(.dramatic)
+            seedProject.recipe = r
+            return EditorLaunchRequest(project: seedProject, initialTool: .styles)
+
+        case .stylesPaletteIdle:
+            // PALETA | TEXTURA + Pad 2D + `− |||||||| +`
+            var r = EditRecipe.neutral
+            r.applyStyle(.gold)
+            seedProject.recipe = r
+            return EditorLaunchRequest(
+                project: seedProject,
+                initialTool: .styles,
+                openStylePadImmediately: true,
+                initialStyleSection: .palette
+            )
+
+        case .stylesPaletteDragging:
+            // `TOM 27   COR 14   PALETA 85` + expanded lens effect
+            var r = EditRecipe.neutral
+            r.applyStyle(.gold)
+            r.styleTone = 27
+            r.styleColor = 14
+            r.stylePalette = 85
+            seedProject.recipe = r
+            return EditorLaunchRequest(
+                project: seedProject,
+                initialTool: .styles,
+                openStylePadImmediately: true,
+                initialStyleSection: .palette,
+                forcePadDraggingImmediately: true
+            )
+
+        case .stylesTextureFilmGrain:
+            // FILME + GRANULAR simultaneously active + mini bar aligned under FILME
+            var r = EditRecipe.neutral
+            r.applyStyle(.dramatic)
+            r.applyTextureMode(.film)
+            r.textureIntensity = 50
+            r.isGrainEnabled = true
+            seedProject.recipe = r
+            return EditorLaunchRequest(
+                project: seedProject,
+                initialTool: .styles,
+                openStylePadImmediately: true,
+                initialStyleSection: .texture
+            )
+
+        case .stylesTextureRuler:
+            // Large number `51` + full-width sliding horizontal ruler
+            var r = EditRecipe.neutral
+            r.applyStyle(.gold)
+            r.applyTextureMode(.glow)
+            r.textureIntensity = 51
+            seedProject.recipe = r
+            return EditorLaunchRequest(
+                project: seedProject,
+                initialTool: .styles,
+                openStylePadImmediately: true,
+                initialStyleSection: .texture,
+                forceTextureRulerImmediately: true
+            )
+
+        case .crop:
+            return EditorLaunchRequest(project: seedProject, initialTool: .crop)
+
+        case .export:
+            var r = EditRecipe.neutral
+            r.applyStyle(.gold)
+            seedProject.recipe = r
+            return EditorLaunchRequest(
+                project: seedProject,
+                initialTool: .styles,
+                openExportImmediately: true
+            )
+
+        case .adjustments, .none:
+            return EditorLaunchRequest(project: seedProject, initialTool: .adjustments)
         }
     }
 
@@ -176,7 +245,6 @@ public struct MainTabShell: View {
 
         return LuminaGlassGroup(spacing: metrics.spacingSM) {
             HStack(spacing: metrics.spacingSM) {
-                // Main 3-destination pure Liquid Glass Capsule (zero opaque brown fills)
                 HStack(spacing: 4) {
                     ForEach(RootTab.allCases) { tab in
                         let isSelected = (selectedTab == tab)
@@ -188,7 +256,7 @@ public struct MainTabShell: View {
                         } label: {
                             HStack(spacing: 6) {
                                 Image(systemName: tab.iconName)
-                                    .font(.system(size: 14, weight: isSelected ? .semibold : .medium))
+                                    .font(typography.iconMedium)
                                     .symbolVariant(isSelected ? .fill : .none)
 
                                 if !dynamicTypeSize.isAccessibilitySize {
@@ -221,10 +289,9 @@ public struct MainTabShell: View {
                 .frame(height: metrics.dockHeight)
                 .luminaGlassCapsule(interactive: true)
 
-                // Detached pure Liquid Glass quick-import orb
                 PhotosPicker(selection: $quickPickerItem, matching: .images, photoLibrary: .shared()) {
                     Image(systemName: "plus")
-                        .font(.system(size: 18, weight: .semibold))
+                        .font(typography.iconTexture)
                         .foregroundStyle(palette.textPrimary)
                         .frame(width: metrics.dockHeight, height: metrics.dockHeight)
                         .contentShape(Circle())
