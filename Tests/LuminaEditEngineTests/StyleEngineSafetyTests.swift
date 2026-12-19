@@ -310,6 +310,41 @@ final class StyleEngineSafetyTests: XCTestCase {
         }
     }
 
+    /// Temporary diagnostics: which gain-map flavours the simulator writes and reads back.
+    func testZZDiagnoseGainMapSupport() throws {
+        let size = CGRect(x: 0, y: 0, width: 600, height: 400)
+        let hdr = CIImage(color: CIColor(red: 2.5, green: 2.5, blue: 2.5, alpha: 1, colorSpace: pipeline.workingColorSpace)!).cropped(to: size)
+        let sdr = CIImage(color: CIColor(red: 0.9, green: 0.9, blue: 0.9)).cropped(to: size)
+        let gain = CIImage(color: CIColor(red: 1, green: 1, blue: 1)).cropped(to: CGRect(x: 0, y: 0, width: 150, height: 100))
+        let variants: [(String, [CIImageRepresentationOption: Any])] = [
+            ("hdrImage", [.hdrImage: hdr]),
+            ("hdrImage+headroom", [.hdrImage: hdr, CIImageRepresentationOption(rawValue: "kCIImageRepresentationHDRHeadroom"): 2.5]),
+            ("hdrGainMapImage", [.hdrGainMapImage: gain])
+        ]
+        for (name, opts) in variants {
+            for ext in ["heic", "jpg"] {
+                let url = FileManager.default.temporaryDirectory.appendingPathComponent("diag_\(name)_\(UUID().uuidString).\(ext)")
+                defer { try? FileManager.default.removeItem(at: url) }
+                do {
+                    if ext == "heic" {
+                        try pipeline.ciContext.writeHEIFRepresentation(of: sdr, to: url, format: .RGBA8, colorSpace: pipeline.displayColorSpace, options: opts)
+                    } else {
+                        try pipeline.ciContext.writeJPEGRepresentation(of: sdr, to: url, colorSpace: pipeline.displayColorSpace, options: opts)
+                    }
+                } catch {
+                    print("GAINMAP-DIAG \(name) \(ext): write error \(error)")
+                    continue
+                }
+                let src = CGImageSourceCreateWithURL(url as CFURL, nil)!
+                let iso = CGImageSourceCopyAuxiliaryDataInfoAtIndex(src, 0, kCGImageAuxiliaryDataTypeISOGainMap) != nil
+                let apple = CGImageSourceCopyAuxiliaryDataInfoAtIndex(src, 0, kCGImageAuxiliaryDataTypeHDRGainMap) != nil
+                let expanded = CIImage(contentsOf: url, options: [.expandToHDR: true]).map { peak(of: $0) } ?? -1
+                let headroom = CIImage(contentsOf: url, options: [.expandToHDR: true])?.contentHeadroom ?? -1
+                print("GAINMAP-DIAG \(name) \(ext): iso=\(iso) apple=\(apple) expandedPeak=\(expanded) headroom=\(headroom)")
+            }
+        }
+    }
+
     private func peak(of image: CIImage) -> Float {
         let filter = CIFilter(name: "CIAreaMaximum", parameters: [
             kCIInputImageKey: image,
