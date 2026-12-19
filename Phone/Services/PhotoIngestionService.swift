@@ -118,10 +118,10 @@ public enum PhotoIngestionService {
             if let output = rawFilter.outputImage {
                 let normalized = normalizeOrigin(output)
                 let gainMap = extractAuxiliaryImage(from: data, option: .auxiliaryHDRGainMap)
-                let skin = extractAuxiliaryImage(from: data, option: .auxiliarySegmentationSkinMatte)
-                let hair = extractAuxiliaryImage(from: data, option: .auxiliarySegmentationHairMatte)
-                let teeth = extractAuxiliaryImage(from: data, option: .auxiliarySegmentationTeethMatte)
-                let glasses = extractAuxiliaryImage(from: data, option: .auxiliarySegmentationGlassesMatte)
+                let skin = extractAuxiliaryImage(from: data, option: .auxiliarySemanticSegmentationSkinMatte)
+                let hair = extractAuxiliaryImage(from: data, option: .auxiliarySemanticSegmentationHairMatte)
+                let teeth = extractAuxiliaryImage(from: data, option: .auxiliarySemanticSegmentationTeethMatte)
+                let glasses = extractAuxiliaryImage(from: data, option: .auxiliarySemanticSegmentationGlassesMatte)
                 return IngestedPhotoPayload(
                     ciImage: normalized,
                     hdrGainMap: gainMap,
@@ -148,10 +148,10 @@ public enum PhotoIngestionService {
 
         let normalized = normalizeOrigin(baseImage)
         let gainMap = extractAuxiliaryImage(from: data, option: .auxiliaryHDRGainMap)
-        let skin = extractAuxiliaryImage(from: data, option: .auxiliarySegmentationSkinMatte)
-        let hair = extractAuxiliaryImage(from: data, option: .auxiliarySegmentationHairMatte)
-        let teeth = extractAuxiliaryImage(from: data, option: .auxiliarySegmentationTeethMatte)
-        let glasses = extractAuxiliaryImage(from: data, option: .auxiliarySegmentationGlassesMatte)
+        let skin = extractAuxiliaryImage(from: data, option: .auxiliarySemanticSegmentationSkinMatte)
+        let hair = extractAuxiliaryImage(from: data, option: .auxiliarySemanticSegmentationHairMatte)
+        let teeth = extractAuxiliaryImage(from: data, option: .auxiliarySemanticSegmentationTeethMatte)
+        let glasses = extractAuxiliaryImage(from: data, option: .auxiliarySemanticSegmentationGlassesMatte)
 
         return IngestedPhotoPayload(
             ciImage: normalized,
