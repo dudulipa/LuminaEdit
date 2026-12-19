@@ -462,10 +462,13 @@ kernel void lumina_texture_grain_kernel(
         float micro = hash12(floor(sampleCoord * 1.65f)) - 0.5f;
         float grainSignal = organic * 0.64f + micro * 0.36f;
 
-        // Added in perceptual (sqrt) space: linear-light grain swamps shadows, where there is almost no signal
+        // Shaped in perceptual (sqrt) space on luminance: linear-light grain swamps shadows, where there is
+        // almost no signal. The resulting neutral offset is added in linear light so wide-gamut (Display P3)
+        // colors, whose extended-sRGB channels can be negative, keep their saturation instead of being clipped.
         float strength = clamp(u.grainAmount, 0.0f, 1.0f) * 0.11f * midtoneWeight * hdrAtten;
-        float3 perceptual = sqrt(max(rgb, float3(0.0f))) + float3(grainSignal * strength);
-        rgb = max(perceptual, float3(0.0f)) * max(perceptual, float3(0.0f));
+        float grainedRoot = max(sqrt(luma) + grainSignal * strength, 0.0f);
+        float grainDelta = grainedRoot * grainedRoot - luma;
+        rgb += float3(grainDelta);
     }
 
     // 4. Smooth Optical Radial Vignette

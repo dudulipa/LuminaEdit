@@ -30,7 +30,8 @@ public enum ProjectSource: Codable, Equatable, Hashable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        let kind = try c.decodeIfPresent(Kind.self, forKey: .kind) ?? .mockAsset
+        // Unknown kinds (from a newer or older app build) fall back instead of failing the whole projects file
+        let kind = (try? c.decodeIfPresent(Kind.self, forKey: .kind)) ?? .mockAsset
         let value = try c.decodeIfPresent(String.self, forKey: .value) ?? "alpine_dusk"
         switch kind {
         case .photoLibrary: self = .photoLibrary(localIdentifier: value)

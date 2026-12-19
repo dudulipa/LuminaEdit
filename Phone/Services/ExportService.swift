@@ -1,5 +1,7 @@
 import Foundation
 import CoreImage
+import CoreImage.CIFilterBuiltins
+import ImageIO
 import Metal
 import Photos
 import LuminaEditShared
@@ -161,19 +163,34 @@ public enum ExportService {
                 throw ImageExportError.invalidSourceExtent
             }
 
+            // Capture date, location and camera info from the original file (orientation is already applied).
+            let metadata = exportMetadata(from: payload.sourceMetadata)
+
             let clampedQuality = min(max(quality, 0.5), 1.0)
             var options: [CIImageRepresentationOption: Any] = [
                 kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: clampedQuality
             ]
 
-            // Preserve ISO 21496-1 HDR Gain Map and native semantic mattes on HEIC export when present
+            // HDR, two cases. HEIC/JPEG are edited on their SDR base (like Photos): the edited picture is the SDR
+            // base as is, and the HDR version is that same edit boosted by the original gain map, cropped/rotated
+            // with it. RAW is edited with its HDR headroom: tone-map it for the base. Either way Core Image builds
+            // a NEW gain map from the edited HDR image.
+            let baseImage: CIImage
+            if !payload.isRAW, let gainMap = payload.hdrGainMap {
+                baseImage = finalImage.settingProperties(metadata)
+                options[.hdrImage] = finalImage.applyingGainMap(
+                    alignedGainMap(gainMap, to: validatedBounds, recipe: recipe, pipeline: pipeline)
+                )
+            } else if payload.isHDR {
+                let headroom = estimatedHeadroom(of: finalImage, source: payload.ciImage, context: exportContext)
+                baseImage = toneMappedSDR(finalImage, headroom: headroom).settingProperties(metadata)
+                options[.hdrImage] = finalImage
+            } else {
+                baseImage = finalImage.settingProperties(metadata)
+            }
+
+            // Preserve native semantic mattes on HEIC export when present
             if format == .heic {
-                if let gainMap = payload.hdrGainMap {
-                    let transformedGain = pipeline.applyGeometryStage(to: gainMap, recipe: recipe)
-                    if !transformedGain.extent.isInfinite && !transformedGain.extent.isEmpty {
-                        options[.hdrGainMapImage] = transformedGain
-                    }
-                }
                 if let skinMatte = payload.embeddedSkinMatte {
                     let aligned = pipeline.applyGeometryStage(to: skinMatte, recipe: recipe)
                     if !aligned.extent.isInfinite && !aligned.extent.isEmpty {
@@ -213,7 +230,7 @@ public enum ExportService {
                 let heicURL = tempDir.appendingPathComponent("\(stem)_\(uniqueID).heic")
                 do {
                     try exportContext.writeHEIFRepresentation(
-                        of: finalImage,
+                        of: baseImage,
                         to: heicURL,
                         format: .RGBA8,
                         colorSpace: pipeline.displayColorSpace,
@@ -225,10 +242,10 @@ public enum ExportService {
                     let fallbackURL = tempDir.appendingPathComponent("\(stem)_\(uniqueID).jpg")
                     do {
                         try exportContext.writeJPEGRepresentation(
-                            of: finalImage,
+                            of: baseImage,
                             to: fallbackURL,
                             colorSpace: pipeline.displayColorSpace,
-                            options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: clampedQuality]
+                            options: jpegOptions(from: options)
                         )
                         return fallbackURL
                     } catch let jpegError {
@@ -241,10 +258,10 @@ public enum ExportService {
                 let jpegURL = tempDir.appendingPathComponent("\(stem)_\(uniqueID).jpg")
                 do {
                     try exportContext.writeJPEGRepresentation(
-                        of: finalImage,
+                        of: baseImage,
                         to: jpegURL,
                         colorSpace: pipeline.displayColorSpace,
-                        options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: clampedQuality]
+                        options: jpegOptions(from: options)
                     )
                     return jpegURL
                 } catch {
@@ -253,5 +270,91 @@ public enum ExportService {
                 }
             }
         }
+    }
+
+    // MARK: - HDR & Metadata Helpers
+
+    /// The source gain map with the edit's crop/rotation, stretched over the exported image. Its properties
+    /// carry the HDR headroom `applyingGainMap` needs, and transforms can drop them, so they are set back.
+    static func alignedGainMap(_ gainMap: CIImage, to bounds: CGRect, recipe: EditRecipe, pipeline: ImagePipeline) -> CIImage {
+        let aligned = pipeline.applyGeometryStage(to: gainMap, recipe: recipe)
+        let ext = aligned.extent
+        guard !ext.isInfinite, !ext.isEmpty else { return gainMap }
+        let fit = CGAffineTransform(translationX: -ext.minX, y: -ext.minY)
+            .concatenating(CGAffineTransform(scaleX: bounds.width / ext.width, y: bounds.height / ext.height))
+            .concatenating(CGAffineTransform(translationX: bounds.minX, y: bounds.minY))
+        return aligned.transformed(by: fit).cropped(to: bounds).settingProperties(gainMap.properties)
+    }
+
+    /// JPEG keeps quality and the HDR image (Adaptive HDR gain map), but not the HEIC-only semantic mattes.
+    private static func jpegOptions(from options: [CIImageRepresentationOption: Any]) -> [CIImageRepresentationOption: Any] {
+        var jpeg: [CIImageRepresentationOption: Any] = [:]
+        let qualityKey = kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption
+        jpeg[qualityKey] = options[qualityKey]
+        if let hdr = options[.hdrImage] {
+            jpeg[.hdrImage] = hdr
+        }
+        return jpeg
+    }
+
+    /// Peak brightness of the edited image relative to SDR white (1.0 = no HDR content).
+    /// Uses the source's recorded headroom when known, otherwise measures the edited image.
+    static func estimatedHeadroom(of image: CIImage, source: CIImage, context: CIContext) -> Float {
+        let recorded = source.contentHeadroom
+        if recorded > 1.0 {
+            return min(recorded, 16.0)
+        }
+        let proxy = ImagePipeline.shared.makePreviewProxy(from: image, maxLongEdge: 512)
+        let extent = proxy.extent
+        guard !extent.isInfinite, !extent.isEmpty else { return 1.0 }
+        let maximum = CIFilter.areaMaximum()
+        maximum.inputImage = proxy
+        maximum.extent = extent
+        guard let pixelImage = maximum.outputImage else { return 1.0 }
+        var px = [Float](repeating: 0, count: 4)
+        context.render(
+            pixelImage,
+            toBitmap: &px,
+            rowBytes: 4 * MemoryLayout<Float>.size,
+            bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
+            format: .RGBAf,
+            colorSpace: ImagePipeline.shared.workingColorSpace
+        )
+        let peak = max(px[0], max(px[1], px[2]))
+        guard peak.isFinite else { return 1.0 }
+        return min(max(peak, 1.0), 16.0)
+    }
+
+    /// SDR rendition for screens and apps without HDR: highlights roll off smoothly instead of clipping to white.
+    static func toneMappedSDR(_ image: CIImage, headroom: Float) -> CIImage {
+        guard headroom > 1.001 else { return image }
+        let toneMap = CIFilter.toneMapHeadroom()
+        toneMap.inputImage = image
+        toneMap.sourceHeadroom = headroom
+        toneMap.targetHeadroom = 1.0
+        return toneMap.outputImage?.cropped(to: image.extent) ?? image
+    }
+
+    /// Keeps capture date, location, camera and IPTC info from the original file. Orientation is reset to "up"
+    /// because the pixels are already rotated, and Apple maker data (style, HDR headroom) is dropped because
+    /// it describes the original capture, not the edited picture.
+    public static func exportMetadata(from source: [String: Any]) -> [String: Any] {
+        var out: [String: Any] = [:]
+        if var exif = source[kCGImagePropertyExifDictionary as String] as? [String: Any] {
+            exif.removeValue(forKey: kCGImagePropertyExifPixelXDimension as String)
+            exif.removeValue(forKey: kCGImagePropertyExifPixelYDimension as String)
+            out[kCGImagePropertyExifDictionary as String] = exif
+        }
+        if let gps = source[kCGImagePropertyGPSDictionary as String] as? [String: Any] {
+            out[kCGImagePropertyGPSDictionary as String] = gps
+        }
+        if let iptc = source[kCGImagePropertyIPTCDictionary as String] as? [String: Any] {
+            out[kCGImagePropertyIPTCDictionary as String] = iptc
+        }
+        var tiff = (source[kCGImagePropertyTIFFDictionary as String] as? [String: Any]) ?? [:]
+        tiff[kCGImagePropertyTIFFOrientation as String] = 1
+        out[kCGImagePropertyTIFFDictionary as String] = tiff
+        out[kCGImagePropertyOrientation as String] = 1
+        return out
     }
 }

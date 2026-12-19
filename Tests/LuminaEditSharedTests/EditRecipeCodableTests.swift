@@ -4,6 +4,36 @@ import XCTest
 final class EditRecipeCodableTests: XCTestCase {
     private let codec = RecipeStoreCodec()
 
+    /// A value this build does not know (from a newer or older build) must not make the whole projects file unreadable.
+    func testUnknownAspectRatioAndSourceKindDoNotFailProjectsFile() throws {
+        let json = """
+        {
+          "schemaVersion": 1,
+          "savedAt": "2026-12-19T12:00:00Z",
+          "payload": [
+            {
+              "id": "7D4C2E2A-8F5B-4B1A-9C55-3E1D2F6A7B10",
+              "title": "Praia",
+              "source": { "kind": "iCloudShared", "value": "abc" },
+              "recipe": { "schemaVersion": 3, "exposure": 0.4, "aspectRatio": "twentyOneByNine" }
+            },
+            {
+              "id": "1B2C3D4E-5F60-4718-8293-A4B5C6D7E8F9",
+              "title": "Montanha",
+              "source": { "kind": "photoLibrary", "value": "XYZ/L0/001" },
+              "recipe": { "schemaVersion": 3, "styleID": "amber" }
+            }
+          ]
+        }
+        """
+        let projects = try codec.decodeEnvelope([ProjectDocument].self, from: Data(json.utf8))
+        XCTAssertEqual(projects.count, 2)
+        XCTAssertEqual(projects[0].recipe.aspectRatio, .original)
+        XCTAssertEqual(projects[0].recipe.exposure, 0.4, accuracy: 0.0001)
+        XCTAssertEqual(projects[1].source, .photoLibrary(localIdentifier: "XYZ/L0/001"))
+        XCTAssertEqual(projects[1].recipe.styleID, .amber)
+    }
+
     func testFullRoundTripRecipeAndProject() throws {
         let recipe = EditRecipe(
             exposure: 0.65,

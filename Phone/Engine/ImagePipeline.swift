@@ -148,7 +148,7 @@ public final class ImagePipeline: @unchecked Sendable {
             let sharpen = CIFilter.sharpenLuminance()
             sharpen.inputImage = image.clampedToExtent()
             sharpen.sharpness = Float(recipe.sharpness * 1.15)
-            sharpen.radius = 1.6
+            sharpen.radius = Self.sharpenRadius(for: canonicalBounds)
             if let out = sharpen.outputImage {
                 image = out.cropped(to: canonicalBounds)
             }
@@ -174,6 +174,14 @@ public final class ImagePipeline: @unchecked Sendable {
 
         // Layer 5 — Strict finite extent & origin normalization
         return finalizeFiniteImage(image, fallbackBounds: canonicalBounds)
+    }
+
+    /// Sharpening radius tuned on the ~1500 px editor preview and scaled with the image, so a 12/24/48 MP
+    /// export gets the same visual sharpening as the screen instead of a much finer (weaker-looking) one.
+    static func sharpenRadius(for bounds: CGRect) -> Float {
+        let longEdge = max(bounds.width, bounds.height)
+        guard longEdge.isFinite, longEdge > 0 else { return 1.6 }
+        return Float(1.6 * min(max(longEdge / 1500.0, 0.35), 8.0))
     }
 
     // MARK: - Live RGB Histogram (`CIAreaHistogram`)

@@ -288,7 +288,8 @@ public struct EditRecipe: Codable, Equatable, Hashable, Sendable {
         self.quarterTurns = ((rawTurns % 4) + 4) % 4
         self.flipHorizontal = try c.decodeIfPresent(Bool.self, forKey: .flipHorizontal) ?? false
         self.flipVertical = try c.decodeIfPresent(Bool.self, forKey: .flipVertical) ?? false
-        self.aspectRatio = try c.decodeIfPresent(AspectRatioPreset.self, forKey: .aspectRatio) ?? .original
+        // An unknown aspect ratio must not make the whole projects file unreadable
+        self.aspectRatio = (try? c.decodeIfPresent(AspectRatioPreset.self, forKey: .aspectRatio)) ?? .original
         self.cropRect = try c.decodeIfPresent(NormalizedRect.self, forKey: .cropRect) ?? .full
     }
 
