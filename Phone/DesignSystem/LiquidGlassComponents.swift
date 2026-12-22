@@ -2,16 +2,17 @@ import SwiftUI
 import UIKit
 
 public extension View {
+    // `nonisolated` because the PhotosPicker label closure is not on the main actor
     /// Native iOS 26 Liquid Glass. Never add an opaque fill behind it: the glass needs the content to refract.
-    func luminaGlass<S: Shape>(in shape: S, interactive: Bool = false) -> some View {
+    nonisolated func luminaGlass<S: Shape>(in shape: S, interactive: Bool = false) -> some View {
         glassEffect(.regular.interactive(interactive), in: shape)
     }
 
-    func luminaGlassCapsule(interactive: Bool = false) -> some View {
+    nonisolated func luminaGlassCapsule(interactive: Bool = false) -> some View {
         luminaGlass(in: Capsule(), interactive: interactive)
     }
 
-    func luminaGlassCard(cornerRadius: CGFloat, interactive: Bool = false) -> some View {
+    nonisolated func luminaGlassCard(cornerRadius: CGFloat, interactive: Bool = false) -> some View {
         luminaGlass(in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous), interactive: interactive)
     }
 
