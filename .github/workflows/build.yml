@@ -267,7 +267,7 @@ jobs:
             local scenario="${5:-}"
 
             xcrun simctl terminate "$SIM_UDID" "$BUNDLE_ID" 2>/dev/null || true
-            sleep 1.5
+            sleep 0.5
             xcrun simctl ui "$SIM_UDID" appearance "$appearance"
             sleep 0.5
 
@@ -284,41 +284,37 @@ jobs:
                 -appTheme "$theme"
             fi
 
-            sleep 9
+            sleep 8
             xcrun simctl io "$SIM_UDID" screenshot "screenshots/${file}.png"
             echo "Captured screenshots/${file}.png"
           }
 
-          # Standard Dynamic Type (large) + warm-up launch so first screenshot never catches cold-boot splash
+          # Warm-up launch: the first run compiles shaders and would be captured blank
           xcrun simctl ui "$SIM_UDID" content_size large
-          xcrun simctl launch --terminate-running-process "$SIM_UDID" "$BUNDLE_ID" -useMockData -initialTab home -appTheme darkGray || true
-          sleep 6
+          xcrun simctl launch --terminate-running-process "$SIM_UDID" "$BUNDLE_ID" -useMockData -initialTab home -appTheme darkGray
+          sleep 25
 
-          # Home across all 3 calibrated themes
-          capture "01_home_light" "light" "home" "light"
-          capture "02_home_darkGray" "dark" "home" "darkGray"
-          capture "03_home_megaDark" "dark" "home" "megaDark"
+          SCENARIOS="editor-styles-carousel-subtons editor-styles-carousel-ambiente editor-styles-palette-idle editor-styles-palette-dragging editor-styles-texture-film-grain editor-styles-texture-ruler editor-adjustments editor-crop editor-export"
 
-          # Photographic Styles 3 Scenarios (Light, Dark Gray, Mega Dark)
-          capture "04_editor-styles-carousel-subtons_light" "light" "editor" "light" "editor-styles-carousel-subtons"
-          capture "05_editor-styles-carousel-subtons_darkGray" "dark" "editor" "darkGray" "editor-styles-carousel-subtons"
-          capture "06_editor-styles-carousel-ambiente_light" "light" "editor" "light" "editor-styles-carousel-ambiente"
-          capture "07_editor-styles-carousel-ambiente_megaDark" "dark" "editor" "megaDark" "editor-styles-carousel-ambiente"
-          capture "08_editor-styles-palette-idle_light" "light" "editor" "light" "editor-styles-palette-idle"
-          capture "09_editor-styles-palette-idle_darkGray" "dark" "editor" "darkGray" "editor-styles-palette-idle"
-          capture "10_editor-styles-palette-dragging_light" "light" "editor" "light" "editor-styles-palette-dragging"
-          capture "11_editor-styles-palette-dragging_darkGray" "dark" "editor" "darkGray" "editor-styles-palette-dragging"
-          capture "12_editor-styles-texture-film-grain_light" "light" "editor" "light" "editor-styles-texture-film-grain"
-          capture "13_editor-styles-texture-film-grain_darkGray" "dark" "editor" "darkGray" "editor-styles-texture-film-grain"
-          capture "14_editor-styles-texture-ruler_light" "light" "editor" "light" "editor-styles-texture-ruler"
-          capture "15_editor-styles-texture-ruler_megaDark" "dark" "editor" "megaDark" "editor-styles-texture-ruler"
-          capture "16_editor-export-sheet_darkGray" "dark" "editor" "darkGray" "editor-export-sheet"
+          capture_all() {
+            local prefix="$1" appearance="$2" theme="$3"
+            for tab in home device edits; do
+              capture "${prefix}_${tab}" "$appearance" "$tab" "$theme"
+            done
+            for scenario in $SCENARIOS; do
+              capture "${prefix}_${scenario}" "$appearance" editor "$theme" "$scenario"
+            done
+          }
 
-          # Accessibility Dynamic Type (UICTContentSizeCategoryAccessibilityL)
+          capture_all light light light
+          capture_all darkGray dark darkGray
+          capture_all megaDark dark megaDark
+
+          # UICTContentSizeCategoryAccessibilityL
           xcrun simctl ui "$SIM_UDID" content_size accessibility-large
-          capture "17_a11y_editor-styles-carousel-subtons_darkGray" "dark" "editor" "darkGray" "editor-styles-carousel-subtons"
-          capture "18_a11y_home_darkGray" "dark" "home" "darkGray"
+          capture_all a11y dark darkGray
 
+          test "$(ls screenshots/*.png | wc -l)" -eq 48
           ls -lh screenshots/
 
       - name: Upload Simulator Screenshots

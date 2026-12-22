@@ -86,25 +86,20 @@ public final class ImagePipeline: @unchecked Sendable {
         recipe: EditRecipe,
         masks: SemanticMaskSet? = nil,
         applyGeometry: Bool = true,
-        includeMetalPost: Bool = true,
-        seed: Float = 1.0
+        includeMetalPost: Bool = true
     ) -> CIImage {
         let safeSource = normalizeOrigin(source)
         let sourceFallbackExtent = finiteExtent(of: safeSource, fallback: CGRect(x: 0, y: 0, width: 1, height: 1))
         var image = safeSource.cropped(to: sourceFallbackExtent)
 
-        // Transform semantic masks identically alongside geometry so skin/person alignment stays pixel-accurate
+        // Transform the skin mask identically alongside geometry so its alignment stays pixel-accurate
         var alignedSkinMask = masks?.skinMask.map { alignMask($0, to: sourceFallbackExtent) }
-        var alignedPersonMask = masks?.personMask.map { alignMask($0, to: sourceFallbackExtent) }
 
         // Layer 1/Geometry: Rotation, Flips, Straighten, Normalized Crop
         if applyGeometry {
             image = applyGeometryStage(to: image, recipe: recipe)
             if let s = alignedSkinMask {
                 alignedSkinMask = applyGeometryStage(to: s, recipe: recipe)
-            }
-            if let p = alignedPersonMask {
-                alignedPersonMask = applyGeometryStage(to: p, recipe: recipe)
             }
         }
 
@@ -114,9 +109,6 @@ public final class ImagePipeline: @unchecked Sendable {
 
         if let s = alignedSkinMask {
             alignedSkinMask = alignMask(s, to: canonicalBounds)
-        }
-        if let p = alignedPersonMask {
-            alignedPersonMask = alignMask(p, to: canonicalBounds)
         }
 
         // Standard Photographic Adjustments — Light & Color
@@ -129,8 +121,7 @@ public final class ImagePipeline: @unchecked Sendable {
                 to: image,
                 bounds: canonicalBounds,
                 recipe: recipe,
-                skinMask: alignedSkinMask,
-                personMask: alignedPersonMask
+                skinMask: alignedSkinMask
             ) {
                 image = oklabOut
             } else {
@@ -161,8 +152,7 @@ public final class ImagePipeline: @unchecked Sendable {
                 bounds: canonicalBounds,
                 recipe: recipe,
                 skinMask: alignedSkinMask,
-                bloom: bloom,
-                seed: seed
+                bloom: bloom
             ) {
                 image = texOut
             } else {
@@ -278,16 +268,36 @@ public final class ImagePipeline: @unchecked Sendable {
         previewCache.object(forKey: key as NSString)
     }
 
+    /// Editor viewport source: one ~1500 px bitmap decoded off the main thread, so dragging never touches the original.
+    public func makeViewportImageAsync(from source: CIImage) async -> CIImage {
+        let box = SendableCIImageBox(image: source)
+        return await Task.detached(priority: .userInitiated) { [self] in
+            SendableCIImageBox(image: materialize(makePreviewProxy(from: box.image, maxLongEdge: 1500)))
+        }.value.image
+    }
+
+    /// Histogram of the edited picture, off the main thread.
+    public func computeRGBHistogramAsync(source: CIImage, recipe: EditRecipe, masks: SemanticMaskSet?) async -> RGBHistogramData {
+        let box = SendableCIImageBox(image: source)
+        return await Task.detached(priority: .utility) { [self] in
+            autoreleasepool {
+                let proxy = makePreviewProxy(from: box.image, maxLongEdge: 320)
+                return computeRGBHistogram(for: renderCIImage(source: proxy, recipe: recipe, masks: masks))
+            }
+        }.value
+    }
+
     /// `renderUIImage` off the main thread, so Home / Edições / Export never block taps and scrolling.
     public func renderUIImageAsync(
         source: CIImage,
         recipe: EditRecipe,
+        masks: SemanticMaskSet? = nil,
         maxDimension: CGFloat = 640,
         cacheKey: String? = nil
     ) async -> UIImage? {
         let box = SendableCIImageBox(image: source)
-        return await Task.detached(priority: .userInitiated) { [weak self] in
-            self?.renderUIImage(source: box.image, recipe: recipe, maxDimension: maxDimension, cacheKey: cacheKey)
+        return await Task.detached(priority: .userInitiated) { [self] in
+            renderUIImage(source: box.image, recipe: recipe, masks: masks, maxDimension: maxDimension, cacheKey: cacheKey)
         }.value
     }
 
@@ -305,14 +315,7 @@ public final class ImagePipeline: @unchecked Sendable {
 
         return autoreleasepool {
             let proxy = makePreviewProxy(from: source, maxLongEdge: maxDimension)
-            let processed = renderCIImage(
-                source: proxy,
-                recipe: recipe,
-                masks: masks,
-                applyGeometry: true,
-                includeMetalPost: true,
-                seed: 3.0
-            )
+            let processed = renderCIImage(source: proxy, recipe: recipe, masks: masks)
             let safeBounds = processed.extent
             guard !safeBounds.isInfinite, !safeBounds.isEmpty else { return nil }
             guard let cgImage = ciContext.createCGImage(processed, from: safeBounds, format: .RGBA8, colorSpace: displayColorSpace) else {
@@ -326,61 +329,37 @@ public final class ImagePipeline: @unchecked Sendable {
         }
     }
 
-    /// Asynchronously renders low-resolution live previews (~140px) of the open photo across all 16 Photographic Styles.
+    /// Live carousel previews: the open photo through the same `renderCIImage` as the viewport and the export,
+    /// once per Photographic Style, at thumbnail scale.
     public func renderStyleThumbnailsAsync(
         source: CIImage,
         baseRecipe: EditRecipe,
+        masks: SemanticMaskSet?,
         styles: [PhotographicStyleID] = PhotographicStyleID.carouselOrder,
-        thumbnailDimension: CGFloat = 140,
-        sourceKey: String
+        thumbnailDimension: CGFloat = 180
     ) async -> [PhotographicStyleID: UIImage] {
         let box = SendableCIImageBox(image: source)
-        return await Task.detached(priority: .userInitiated) { [weak self] in
-            guard let self else { return [:] }
-            return autoreleasepool {
+        let worker = Task.detached(priority: .userInitiated) { [self] in
+            autoreleasepool {
+                let proxy = materialize(makePreviewProxy(from: box.image, maxLongEdge: thumbnailDimension * 1.4))
                 var results: [PhotographicStyleID: UIImage] = [:]
                 results.reserveCapacity(styles.count)
-                func key(_ style: PhotographicStyleID) -> String {
-                    "style3_look_carousel_\(sourceKey)_\(style.rawValue)_\(Int(thumbnailDimension))"
-                }
-                for style in styles {
-                    if let cached = self.previewCache.object(forKey: key(style) as NSString) {
-                        results[style] = cached
-                    }
-                }
-                guard results.count < styles.count else { return results }
-
-                // Like Photos, thumbnails are not the photo with each style applied: one square crop of the
-                // unstyled photo is drawn as a pale monochrome washed with the style's signature color.
-                let tinyProxy = self.materialize(self.makePreviewProxy(from: box.image, maxLongEdge: thumbnailDimension * 1.4))
-                var plain = baseRecipe
-                plain.applyStyle(.standard)
-                plain.textureMode = .standard
-                plain.textureIntensity = 0.0
-                plain.isGrainEnabled = false
-                let base = self.renderCIImage(source: tinyProxy, recipe: plain, masks: nil, applyGeometry: true, includeMetalPost: false)
-                let ext = base.extent
-                guard !ext.isInfinite, !ext.isEmpty, let srgb = CGColorSpace(name: CGColorSpace.sRGB) else { return results }
-                let side = min(ext.width, ext.height)
-                let square = CGRect(x: ext.midX - side / 2, y: ext.midY - side / 2, width: side, height: side).integral
-                let w = Int(square.width), h = Int(square.height)
-                var pixels = [UInt8](repeating: 0, count: w * h * 4)
-                self.ciContext.render(base, toBitmap: &pixels, rowBytes: w * 4, bounds: square, format: .RGBA8, colorSpace: srgb)
-
-                for style in styles where results[style] == nil {
-                    let styled = Data(style.thumbnailLook.render(rgba: pixels, width: w, height: h))
-                    if let provider = CGDataProvider(data: styled as CFData),
-                       let cgImage = CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4,
-                                             space: srgb, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
-                                             provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent) {
-                        let uiImage = UIImage(cgImage: cgImage)
-                        self.previewCache.setObject(uiImage, forKey: key(style) as NSString)
-                        results[style] = uiImage
-                    }
+                for style in styles where !Task.isCancelled {
+                    var recipe = baseRecipe
+                    recipe.applyStyle(style)
+                    // Grain cells are finer than a thumbnail pixel: they would only alias into noise
+                    recipe.isGrainEnabled = false
+                    recipe.grainAmount = 0
+                    results[style] = renderUIImage(source: proxy, recipe: recipe, masks: masks, maxDimension: thumbnailDimension * 1.4)
                 }
                 return results
             }
-        }.value
+        }
+        return await withTaskCancellationHandler {
+            await worker.value
+        } onCancel: {
+            worker.cancel()
+        }
     }
 
     // MARK: - Finite Extent Helpers
@@ -513,17 +492,22 @@ public final class ImagePipeline: @unchecked Sendable {
             image = exposure.outputImage?.cropped(to: bounds) ?? image
         }
 
-        if abs(recipe.highlights) > 0.002 || abs(recipe.shadows) > 0.002 {
+        if recipe.highlights < -0.002 || abs(recipe.shadows) > 0.002 {
             let hs = CIFilter.highlightShadowAdjust()
             hs.inputImage = image
-            hs.highlightAmount = Float(min(max(1.0 + recipe.highlights * 0.55, 0.25), 1.35))
+            // The filter only recovers highlights (0.3...1); brightening them is done by the curve below
+            hs.highlightAmount = Float(min(max(1.0 + recipe.highlights * 0.55, 0.3), 1.0))
             hs.shadowAmount = Float(min(max(recipe.shadows * 0.85, -0.75), 0.95))
             image = hs.outputImage?.cropped(to: bounds) ?? image
         }
 
-        if abs(recipe.blacks) > 0.002 || abs(recipe.whites) > 0.002 {
+        if abs(recipe.blacks) > 0.002 || abs(recipe.whites) > 0.002 || recipe.highlights > 0.002 {
             let curve = CIFilter.toneCurve()
             curve.inputImage = image
+            // Without extrapolation the curve clips HDR highlights at 1.0
+            if curve.inputKeys.contains("inputExtrapolate") {
+                curve.setValue(true, forKey: "inputExtrapolate")
+            }
             let blackLift = max(0.0, recipe.blacks * 0.12)
             let blackCrush = max(0.0, -recipe.blacks * 0.12)
             let whiteBoost = max(0.0, recipe.whites * 0.12)
@@ -532,7 +516,7 @@ public final class ImagePipeline: @unchecked Sendable {
             curve.point0 = CGPoint(x: blackCrush, y: blackLift)
             curve.point1 = CGPoint(x: 0.25, y: max(0.02, min(0.45, 0.25 + recipe.blacks * 0.08)))
             curve.point2 = CGPoint(x: 0.50, y: 0.50)
-            curve.point3 = CGPoint(x: 0.75, y: max(0.55, min(0.98, 0.75 + recipe.whites * 0.08)))
+            curve.point3 = CGPoint(x: 0.75, y: max(0.55, min(0.98, 0.75 + recipe.whites * 0.08 + max(0.0, recipe.highlights) * 0.09)))
             curve.point4 = CGPoint(x: 1.0 - whiteBoost, y: 1.0 - whitePull)
             image = curve.outputImage?.cropped(to: bounds) ?? image
         }
@@ -589,19 +573,17 @@ public final class ImagePipeline: @unchecked Sendable {
         to input: CIImage,
         bounds: CGRect,
         recipe: EditRecipe,
-        skinMask: CIImage?,
-        personMask: CIImage?
+        skinMask: CIImage?
     ) -> CIImage? {
         guard LuminaMetalKernelRegistry.shared.oklabStylePipeline != nil else { return nil }
         let placeholderMask = CIImage(color: .black).cropped(to: bounds)
         let args: [String: Any] = [
             LuminaOklabStyleProcessorKernel.argRecipeKey: recipe,
-            LuminaOklabStyleProcessorKernel.argHasSkinMaskKey: skinMask != nil,
-            LuminaOklabStyleProcessorKernel.argHasPersonMaskKey: personMask != nil
+            LuminaOklabStyleProcessorKernel.argHasSkinMaskKey: skinMask != nil
         ]
         return try? LuminaOklabStyleProcessorKernel.apply(
             withExtent: bounds,
-            inputs: [input, skinMask ?? placeholderMask, personMask ?? placeholderMask],
+            inputs: [input, skinMask ?? placeholderMask],
             arguments: args
         ).cropped(to: bounds)
     }
@@ -620,13 +602,22 @@ public final class ImagePipeline: @unchecked Sendable {
         // Soft-knee threshold in linear light (glow: broad highlights, film: speculars only), HDR capped
         let isGlow = recipe.textureMode == .glow
         let gain: CGFloat = isGlow ? 1.9 : 2.6
-        let bias: CGFloat = isGlow ? -0.82 : -1.65
+        let bias: CGFloat = isGlow ? -0.82 : -1.60
         let maxComp: CGFloat = isGlow ? 2.5 : 2.0
         let threshold = CIFilter.colorMatrix()
         threshold.inputImage = input
-        threshold.rVector = CIVector(x: gain, y: 0, z: 0, w: 0)
-        threshold.gVector = CIVector(x: 0, y: gain, z: 0, w: 0)
-        threshold.bVector = CIVector(x: 0, y: 0, z: gain, w: 0)
+        if isGlow {
+            threshold.rVector = CIVector(x: gain, y: 0, z: 0, w: 0)
+            threshold.gVector = CIVector(x: 0, y: gain, z: 0, w: 0)
+            threshold.bVector = CIVector(x: 0, y: 0, z: gain, w: 0)
+        } else {
+            // Halation triggers on luminance (Oklab L > 0.85 is Y > 0.614), not on a single bright channel,
+            // so a red dress does not glow like a lamp
+            let luma = CIVector(x: gain * 0.2126, y: gain * 0.7152, z: gain * 0.0722, w: 0)
+            threshold.rVector = luma
+            threshold.gVector = luma
+            threshold.bVector = luma
+        }
         threshold.aVector = CIVector(x: 0, y: 0, z: 0, w: 1)
         threshold.biasVector = CIVector(x: bias, y: bias, z: bias, w: 0)
         let isolated = (threshold.outputImage ?? input).applyingFilter("CIColorClamp", parameters: [
@@ -642,12 +633,12 @@ public final class ImagePipeline: @unchecked Sendable {
         }
 
         guard isGlow else {
-            return blurred(min(max(Float(longEdge * 0.014), 2.5), 68.0))
+            return blurred(max(Float(longEdge * 0.014), 2.5))
         }
-        // Short + medium halo; the kernel reads only .rgb, so the summed alpha is irrelevant
+        // Short + medium halo, uncapped so 24/48 MP exports keep the preview's proportions; the kernel reads only .rgb, so the summed alpha is irrelevant
         let sum = CIFilter.additionCompositing()
-        sum.inputImage = blurred(min(max(Float(longEdge * 0.007), 1.5), 42.0))
-        sum.backgroundImage = blurred(min(max(Float(longEdge * 0.022), 4.0), 110.0))
+        sum.inputImage = blurred(max(Float(longEdge * 0.007), 1.5))
+        sum.backgroundImage = blurred(max(Float(longEdge * 0.022), 4.0))
         return sum.outputImage?.cropped(to: bounds)
     }
 
@@ -674,8 +665,7 @@ public final class ImagePipeline: @unchecked Sendable {
         bounds: CGRect,
         recipe: EditRecipe,
         skinMask: CIImage?,
-        bloom: CIImage?,
-        seed: Float
+        bloom: CIImage?
     ) -> CIImage? {
         guard LuminaMetalKernelRegistry.shared.textureGrainPipeline != nil else { return nil }
         let placeholderMask = CIImage(color: .black).cropped(to: bounds)
@@ -684,7 +674,6 @@ public final class ImagePipeline: @unchecked Sendable {
             LuminaTextureGrainProcessorKernel.argRecipeKey: recipe,
             LuminaTextureGrainProcessorKernel.argHasSkinMaskKey: skinMask != nil,
             LuminaTextureGrainProcessorKernel.argFullExtentKey: bounds,
-            LuminaTextureGrainProcessorKernel.argSeedKey: seed,
             LuminaTextureGrainProcessorKernel.argEffectiveGrainKey: effectiveGrainAmount(for: recipe)
         ]
         return try? LuminaTextureGrainProcessorKernel.apply(

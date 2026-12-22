@@ -26,6 +26,19 @@ public struct StoreEnvelope<Payload: Codable & Sendable>: Codable, Sendable {
     }
 }
 
+/// Array element that decodes to `nil` instead of failing the whole array: one damaged project must not hide the others.
+public struct LossyElement<Value: Codable & Sendable>: Codable, Sendable {
+    public let value: Value?
+
+    public init(from decoder: Decoder) throws {
+        value = try? Value(from: decoder)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        try value?.encode(to: encoder)
+    }
+}
+
 /// Centralized versioned & backward-compatible JSON codec for recipes and projects.
 public struct RecipeStoreCodec: Sendable {
     public init() {}

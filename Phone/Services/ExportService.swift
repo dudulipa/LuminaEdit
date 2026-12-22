@@ -66,12 +66,8 @@ public enum ExportService {
         quality: Double = 0.94,
         filePrefix: String = "LuminaEdit"
     ) async throws -> URL {
-        // Resolve `.accurate` semantic masks for full-resolution export
-        let exportMasks = await SemanticMaskEngine.shared.resolveMasks(
-            for: payload,
-            cacheKey: cacheKey,
-            quality: .export
-        )
+        // Same cached mask as the viewport, so skin is treated identically in the saved photo
+        let exportMasks = await SemanticMaskEngine.shared.resolveMasks(for: payload, cacheKey: cacheKey)
 
         return try await Task.detached(priority: .userInitiated) {
             try exportToTemporaryFileSync(
@@ -133,10 +129,7 @@ public enum ExportService {
             let processed = pipeline.renderCIImage(
                 source: workingSource,
                 recipe: recipe,
-                masks: masks,
-                applyGeometry: true,
-                includeMetalPost: true,
-                seed: 7.0
+                masks: masks
             )
 
             let finalBounds = processed.extent

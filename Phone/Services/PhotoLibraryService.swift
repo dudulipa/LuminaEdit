@@ -164,8 +164,8 @@ public final class PhotoLibraryService {
             return await requestUIImage(for: asset, targetSize: targetSize, contentMode: .aspectFill)
 
         case .importedFile(let fileName):
-            guard let ci = ProjectRepository.loadImportedCIImage(fileName: fileName) else { return nil }
-            return await ImagePipeline.shared.renderUIImageAsync(source: ci, recipe: .neutral, maxDimension: max(targetSize.width, targetSize.height))
+            guard let payload = await Self.decodeImportedFile(fileName) else { return nil }
+            return await ImagePipeline.shared.renderUIImageAsync(source: payload.ciImage, recipe: .neutral, maxDimension: max(targetSize.width, targetSize.height))
         }
     }
 
@@ -178,14 +178,14 @@ public final class PhotoLibraryService {
             let diag = MockDataSource.shared.mockCapturedStyleInfo(for: mockID)
             return IngestedPhotoPayload(
                 ciImage: ci,
+                embeddedSkinMatte: MockDataSource.shared.skinMatte(for: mockID),
                 capturedStyleInfo: diag,
                 isHDR: false,
                 isRAW: false
             )
 
         case .importedFile(let fileName):
-            let url = ProjectRepository.importedFileURL(fileName: fileName)
-            return PhotoIngestionService.loadPayload(from: url)
+            return await Self.decodeImportedFile(fileName)
 
         case .photoLibrary(let localID):
             guard let asset = assetLookup[localID] ?? PHAsset.fetchAssets(withLocalIdentifiers: [localID], options: nil).firstObject else {
@@ -220,16 +220,27 @@ public final class PhotoLibraryService {
                 if uti.lowercased().contains("heic") || uti.lowercased().contains("heif") { return "heic" }
                 return nil
             }
-            return PhotoIngestionService.loadPayload(
-                from: rawResult.data,
-                fileExtension: extHint,
-                precomputedStyleInfo: styleInfo
-            )
+            return await Task.detached(priority: .userInitiated) {
+                PhotoIngestionService.loadPayload(from: rawResult.data, fileExtension: extHint, precomputedStyleInfo: styleInfo)
+            }.value
         }
     }
 
-    public func loadFullResolutionCIImage(for source: ProjectSource) async -> CIImage? {
-        await loadIngestedPayload(for: source)?.ciImage
+    /// Reads and parses the file off the main thread (a ProRAW is ~75 MB).
+    private static func decodeImportedFile(_ fileName: String) async -> IngestedPhotoPayload? {
+        let url = ProjectRepository.importedFileURL(fileName: fileName)
+        return await Task.detached(priority: .userInitiated) {
+            PhotoIngestionService.loadPayload(from: url)
+        }.value
+    }
+
+    /// Asks for add-only access. Call it before rendering, so a denied permission never costs a 48 MP export.
+    public func requestAddPermission() async throws {
+        if useMockData { return }
+        let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+        guard status == .authorized || status == .limited else {
+            throw PhotoLibraryExportError.permissionDenied
+        }
     }
 
     /// Saves a pre-rendered temporary image file directly to the Photos library without allocating RAM buffers.
@@ -242,10 +253,7 @@ public final class PhotoLibraryService {
             throw PhotoLibraryExportError.fileUnavailable
         }
 
-        let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
-        guard status == .authorized || status == .limited else {
-            throw PhotoLibraryExportError.permissionDenied
-        }
+        try await requestAddPermission()
 
         do {
             try await Self.addImageFileToLibrary(fileURL)
@@ -262,15 +270,29 @@ public final class PhotoLibraryService {
         }
     }
 
-    /// Small decoded image for thumbnails: Photos library assets come from `PHImageManager` at screen size
-    /// instead of ingesting the full 48 MP original (bytes, gain map, mattes) just to draw a 420 px card.
-    public func loadPreviewCIImage(for source: ProjectSource, maxDimension: CGFloat) async -> CIImage? {
-        if case .photoLibrary(let localID) = source, !useMockData {
-            guard let asset = assetLookup[localID] ?? PHAsset.fetchAssets(withLocalIdentifiers: [localID], options: nil).firstObject,
-                  let image = await requestUIImage(for: asset, targetSize: CGSize(width: maxDimension, height: maxDimension), contentMode: .aspectFit) else { return nil }
-            return CIImage(image: image, options: [.applyOrientationProperty: true])
+    /// Edited picture of a project for Home and Edições: same pipeline and skin mask as the editor,
+    /// cached per (project, recipe) so only the project that actually changed is rendered again.
+    public func projectPreview(_ project: ProjectDocument, maxDimension: CGFloat) async -> UIImage? {
+        let key = "project_\(project.id)_\(project.recipe.hashValue)_\(Int(maxDimension))"
+        if let cached = ImagePipeline.shared.cachedPreview(forKey: key) { return cached }
+        guard let payload = await loadPreviewPayload(for: project.source, maxDimension: maxDimension) else { return nil }
+        let masks = project.recipe.isIdentity
+            ? nil
+            : await SemanticMaskEngine.shared.resolveMasks(for: payload, cacheKey: "preview_\(project.id)")
+        return await ImagePipeline.shared.renderUIImageAsync(
+            source: payload.ciImage, recipe: project.recipe, masks: masks, maxDimension: maxDimension, cacheKey: key
+        )
+    }
+
+    /// Photos library assets come from `PHImageManager` at screen size instead of ingesting the full 48 MP original.
+    public func loadPreviewPayload(for source: ProjectSource, maxDimension: CGFloat) async -> IngestedPhotoPayload? {
+        guard case .photoLibrary(let localID) = source, !useMockData else {
+            return await loadIngestedPayload(for: source)
         }
-        return await loadFullResolutionCIImage(for: source)
+        guard let asset = assetLookup[localID] ?? PHAsset.fetchAssets(withLocalIdentifiers: [localID], options: nil).firstObject,
+              let image = await requestUIImage(for: asset, targetSize: CGSize(width: maxDimension, height: maxDimension), contentMode: .aspectFit),
+              let ciImage = CIImage(image: image, options: [.applyOrientationProperty: true]) else { return nil }
+        return IngestedPhotoPayload(ciImage: ciImage)
     }
 
     private func requestUIImage(

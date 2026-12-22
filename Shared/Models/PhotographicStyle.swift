@@ -113,11 +113,11 @@ public enum PhotographicStyleID: String, Codable, CaseIterable, Identifiable, Se
 
     /// Right 9 Mood / Ambiente styles in exact carousel order.
     public static var moods: [PhotographicStyleID] {
-        [.vibrant, .natural, .luminous, .dramatic, .quiet, .cozy, .ethereal, .mutedBW, .starkBW]
+        [.natural, .vibrant, .luminous, .dramatic, .quiet, .cozy, .ethereal, .mutedBW, .starkBW]
     }
 
     /// Exact iPhone 18 Pro carousel order (left -> right):
-    /// `[coolRose, neutral, bright, roseGold, gold, amber] | [standard] | [vibrant, natural, luminous, dramatic, quiet, cozy, ethereal, mutedBW, starkBW]`
+    /// `[coolRose, neutral, bright, roseGold, gold, amber] | [standard] | [natural, vibrant, luminous, dramatic, quiet, cozy, ethereal, mutedBW, starkBW]`
     public static var carouselOrder: [PhotographicStyleID] {
         undertones + [.standard] + moods
     }

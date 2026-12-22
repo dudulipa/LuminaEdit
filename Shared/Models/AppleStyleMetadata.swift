@@ -199,12 +199,7 @@ public enum AppleStyleMetadataParser {
                 return Int64(bitPattern: number.uint64Value)
             }
             if objCType == "d" || objCType == "f" {
-                let d = number.doubleValue
-                guard d.isFinite else { return nil }
-                if d >= Double(Int64.max) {
-                    return Int64(bitPattern: number.uint64Value)
-                }
-                return Int64(d.rounded())
+                return signedInt64(from: number.doubleValue)
             }
             return number.int64Value
         }
@@ -216,11 +211,20 @@ public enum AppleStyleMetadataParser {
             if let unsigned = UInt64(trimmed) {
                 return Int64(bitPattern: unsigned)
             }
-            if let d = Double(trimmed), d.isFinite {
-                return Int64(d.rounded())
+            if let d = Double(trimmed) {
+                return signedInt64(from: d)
             }
         }
         return nil
+    }
+
+    /// `Int64(_: Double)` traps outside its range; a damaged file must not crash the import.
+    private static func signedInt64(from d: Double) -> Int64? {
+        guard d.isFinite else { return nil }
+        if let exact = Int64(exactly: d.rounded()) { return exact }
+        if let unsigned = UInt64(exactly: d.rounded()) { return Int64(bitPattern: unsigned) }
+        // UInt64.max (-1 in P&B INTENSO) has no exact Double: it is stored as 2^64
+        return d == 18_446_744_073_709_551_616 ? -1 : nil
     }
 
     private static func parseSignedNormalizedDouble(_ raw: Any?) -> Double? {

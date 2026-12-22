@@ -36,27 +36,41 @@ public struct DeviceGalleryView: View {
         let palette = theme.palette
         let metrics = theme.metrics
 
-        VStack(spacing: 0) {
-            galleryHeader
-                .padding(.horizontal, metrics.spacingMD)
-                .padding(.top, metrics.spacingSM)
-                .padding(.bottom, metrics.spacingSM)
-
+        Group {
             if photoService.authorizationStatus == .denied || photoService.authorizationStatus == .restricted {
-                permissionDeniedView
+                emptyState(
+                    "Sem acesso à Fototeca",
+                    icon: "lock",
+                    message: "Você ainda pode abrir qualquer imagem pelo Seletor ou liberar o acesso nos Ajustes do iPhone."
+                ) {
+                    LuminaGlassPillButton("Abrir Ajustes", systemName: "gear", prominent: true) {
+                        if let url = URL(string: UIApplication.openSettingsURLString) {
+                            UIApplication.shared.open(url)
+                        }
+                    }
+                }
             } else if photoService.authorizationStatus == .notDetermined && !photoService.useMockData {
-                requestAccessView
+                emptyState(
+                    "Suas fotos, aqui",
+                    icon: "photo.stack",
+                    message: "As edições ficam salvas no aparelho e nunca alteram seus originais."
+                ) {
+                    LuminaGlassPillButton("Permitir Fototeca", prominent: true) {
+                        Task { await photoService.requestAccessAndLoad() }
+                    }
+                }
             } else if filteredItems.isEmpty {
-                emptyFilterView
+                emptyState(
+                    selectedFilter == .favorites ? "Nenhuma favorita" : "Nenhuma foto",
+                    icon: selectedFilter == .favorites ? "heart" : "photo",
+                    message: "Troque o filtro ou use o Seletor do sistema."
+                ) { EmptyView() }
             } else {
-                ScrollView(.vertical, showsIndicators: false) {
-                    let columns = [
-                        GridItem(.flexible(), spacing: metrics.gridGap),
-                        GridItem(.flexible(), spacing: metrics.gridGap),
-                        GridItem(.flexible(), spacing: metrics.gridGap)
-                    ]
-
-                    LazyVGrid(columns: columns, spacing: metrics.gridGap) {
+                ScrollView {
+                    LazyVGrid(
+                        columns: Array(repeating: GridItem(.flexible(), spacing: metrics.gridGap), count: 3),
+                        spacing: metrics.gridGap
+                    ) {
                         ForEach(filteredItems) { item in
                             DeviceThumbnailCell(item: item) {
                                 Haptics.lightTap()
@@ -70,9 +84,15 @@ public struct DeviceGalleryView: View {
                             }
                         }
                     }
-                    .padding(.bottom, metrics.dockHeight + 62)
                 }
+                .scrollIndicators(.hidden)
             }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .safeAreaBar(edge: .top, spacing: 0) {
+            galleryHeader
+                .padding(.horizontal, metrics.spacingMD)
+                .padding(.vertical, metrics.spacingXS)
         }
         .background(palette.canvas.ignoresSafeArea())
         .task {
@@ -100,123 +120,45 @@ public struct DeviceGalleryView: View {
                     Text("Galeria")
                         .font(typography.screenTitle)
                         .foregroundStyle(palette.textPrimary)
+                        .accessibilityAddTraits(.isHeader)
 
-                    Text("\(filteredItems.count) fotografias")
+                    Text("\(filteredItems.count) fotos")
                         .font(typography.telemetrySmall)
-                        .foregroundStyle(palette.textTertiary)
+                        .monospacedDigit()
+                        .foregroundStyle(palette.textSecondary)
                 }
 
                 Spacer(minLength: metrics.spacingXS)
 
-                PhotosPicker(selection: $pickerItem, matching: .images, photoLibrary: .shared()) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "photo.badge.plus")
-                            .font(typography.captionEmphasized)
-                        Text("Seletor")
-                            .font(typography.captionEmphasized)
-                    }
-                    .foregroundStyle(palette.textPrimary)
-                    .padding(.horizontal, metrics.spacingSM)
-                    .frame(minHeight: 36)
-                    .luminaGlassCapsule(interactive: true)
+                PhotosPicker(selection: $pickerItem, matching: .images, preferredItemEncoding: .current, photoLibrary: .shared()) {
+                    Label("Seletor", systemImage: "photo.badge.plus")
+                        .font(typography.label)
+                        .foregroundStyle(palette.textPrimary)
+                        .padding(.horizontal, metrics.spacingMD)
+                        .frame(minHeight: metrics.touchTarget)
+                        .contentShape(Capsule())
+                        .luminaGlassCapsule(interactive: true)
                 }
                 .buttonStyle(.plain)
             }
 
-            // Compact filter rail
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: metrics.spacingXS) {
-                    ForEach(DeviceGalleryFilter.allCases) { filter in
-                        let active = (selectedFilter == filter)
-                        Button {
-                            Haptics.selection()
-                            withAnimation(.snappy(duration: 0.22)) {
-                                selectedFilter = filter
-                            }
-                        } label: {
-                            Text(filter.rawValue)
-                                .font(theme.typography.captionEmphasized)
-                                .foregroundStyle(active ? palette.textPrimary : palette.textSecondary)
-                                .padding(.horizontal, metrics.spacingSM)
-                                .padding(.vertical, 7)
-                                .background(
-                                    Capsule().fill(active ? palette.glassSelectionFill : palette.surfaceElevated)
-                                )
-                                .overlay(
-                                    Capsule().strokeBorder(active ? palette.accent : palette.hairline, lineWidth: active ? 1.0 : metrics.hairline)
-                                )
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
+            LuminaSegmentedControl(items: DeviceGalleryFilter.allCases, selection: $selectedFilter, title: \.rawValue)
         }
     }
 
-    private var requestAccessView: some View {
-        let palette = theme.palette
-        let metrics = theme.metrics
-
-        return VStack(spacing: metrics.spacingMD) {
-            Spacer()
-            Image(systemName: "photo.stack")
-                .font(theme.typography.emptyStateIcon)
-                .foregroundStyle(palette.accent)
-            Text("Acesse suas fotos no iPhone")
-                .font(theme.typography.sectionTitle)
-                .foregroundStyle(palette.textPrimary)
-                .multilineTextAlignment(.center)
-            Text("As edições são 100% não destrutivas e ficam salvas localmente sem alterar seus originais.")
-                .font(theme.typography.body)
-                .foregroundStyle(palette.textSecondary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, metrics.spacingLG)
-
-            LuminaGlassPillButton("Permitir Fototeca", systemName: "checkmark.shield", prominent: true) {
-                Task { await photoService.requestAccessAndLoad() }
-            }
-            Spacer()
+    private func emptyState(
+        _ title: String,
+        icon: String,
+        message: String,
+        @ViewBuilder action: () -> some View
+    ) -> some View {
+        ContentUnavailableView {
+            Label(title, systemImage: icon)
+        } description: {
+            Text(message)
+        } actions: {
+            action()
         }
-        .padding(.bottom, metrics.dockHeight + metrics.spacingLG)
-    }
-
-    private var permissionDeniedView: some View {
-        let palette = theme.palette
-        let metrics = theme.metrics
-
-        return VStack(spacing: metrics.spacingMD) {
-            Spacer()
-            Image(systemName: "lock.rectangle.on.rectangle")
-                .font(theme.typography.emptyStateIcon)
-                .foregroundStyle(palette.textSecondary)
-            Text("Acesso à Fototeca limitado")
-                .font(theme.typography.sectionTitle)
-                .foregroundStyle(palette.textPrimary)
-            Text("Você ainda pode abrir qualquer imagem usando o botão Seletor no topo ou liberar acesso nos Ajustes do iOS.")
-                .font(theme.typography.body)
-                .foregroundStyle(palette.textSecondary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, metrics.spacingLG)
-            Spacer()
-        }
-        .padding(.bottom, metrics.dockHeight + metrics.spacingLG)
-    }
-
-    private var emptyFilterView: some View {
-        let palette = theme.palette
-        let metrics = theme.metrics
-
-        return VStack(spacing: metrics.spacingSM) {
-            Spacer()
-            Text("Nenhuma foto neste filtro")
-                .font(theme.typography.sectionTitle)
-                .foregroundStyle(palette.textPrimary)
-            Text("Tente alternar para Todas ou use o Seletor do sistema.")
-                .font(theme.typography.body)
-                .foregroundStyle(palette.textSecondary)
-            Spacer()
-        }
-        .padding(.bottom, metrics.dockHeight + metrics.spacingLG)
     }
 }
 

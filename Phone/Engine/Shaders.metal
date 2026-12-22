@@ -13,8 +13,6 @@ struct LuminaOklabStyleUniforms {
     // Style taxonomy: 0 = standard, 1 = undertone (skin-focused), 2 = mood (environment-focused)
     int styleFamily;
     int hasExternalSkinMask;
-    int hasExternalPersonMask;
-    int reserved0;
 
     // Calibrated Oklab (D65) style profile
     float skinShiftA;
@@ -44,8 +42,6 @@ struct LuminaOklabStyleUniforms {
     float skinOffsetX;
     float skinOffsetY;
 
-    float personOffsetX;
-    float personOffsetY;
     float midLift;
     float skyLift;            // sky-only lightness lift
 };
@@ -58,7 +54,6 @@ struct LuminaTextureGrainUniforms {
 
     float vignette;           // -1.0 ... +1.0
     float seed;               // deterministic photo seed
-    float monochrome;         // 0.0 color, 1.0 monochrome
     int hasExternalSkinMask;
 
     // Full-image & tile geometry for seamless tiled 48MP export
@@ -70,7 +65,6 @@ struct LuminaTextureGrainUniforms {
     float inputOffsetX;       // output.region.origin.x - input.region.origin.x
     float inputOffsetY;       // output.region.origin.y - input.region.origin.y
     float resStep;            // resolution-proportional filter radius scale
-    float pad0;
 
     float skinOffsetX;
     float skinOffsetY;
@@ -92,10 +86,15 @@ static inline uint2 offsetCoord(uint2 gid, float offX, float offY, uint w, uint 
     );
 }
 
+// Core Image hands kernels premultiplied pixels and expects premultiplied output.
+static inline float3 unpremultiplied(float4 c) {
+    return c.a > 1e-4f ? c.rgb / c.a : float3(0.0f);
+}
+
 // MARK: - Perceptual Oklab (D65) Color Space Conversions (HDR & Extended Display P3 Safe)
 
 static inline float signedCbrt(float x) {
-    return (x >= 0.0f) ? pow(max(x, 0.0f), 1.0f / 3.0f) : -pow(max(-x, 0.0f), 1.0f / 3.0f);
+    return copysign(pow(abs(x), 1.0f / 3.0f), x);
 }
 
 static inline float3 linearSRGBToOklab(float3 c) {
@@ -130,16 +129,6 @@ static inline float3 oklabToLinearSRGB(float3 lab) {
     );
 }
 
-/// Smooth perceptual skin-tone prior in Oklab (D65) used when no semantic segmentation matte is present.
-static inline float oklabSkinPrior(float3 lab) {
-    float chroma = sqrt(lab.y * lab.y + lab.z * lab.z);
-    float hue = atan2(lab.z, lab.y); // Human skin tones span roughly [0.35, 1.18] rad in Oklab
-    float hueMask = smoothstep(0.24f, 0.48f, hue) * (1.0f - smoothstep(1.06f, 1.32f, hue));
-    float chromaMask = smoothstep(0.018f, 0.042f, chroma) * (1.0f - smoothstep(0.145f, 0.215f, chroma));
-    float lumaMask = smoothstep(0.20f, 0.34f, lab.x) * (1.0f - smoothstep(0.88f, 0.98f, lab.x));
-    return clamp(hueMask * chromaMask * lumaMask, 0.0f, 1.0f);
-}
-
 /// Blue-sky prior in Oklab (blue/cyan hue, light, not white/HDR), used for the sky-only style casts.
 static inline float oklabSkyPrior(float3 lab) {
     float chroma = sqrt(lab.y * lab.y + lab.z * lab.z);
@@ -153,8 +142,7 @@ static inline float oklabSkyPrior(float3 lab) {
 kernel void lumina_oklab_style_kernel(
     texture2d<float, access::read> inTexture [[texture(0)]],
     texture2d<float, access::read> skinMaskTex [[texture(1)]],
-    texture2d<float, access::read> personMaskTex [[texture(2)]],
-    texture2d<float, access::write> outTexture [[texture(3)]],
+    texture2d<float, access::write> outTexture [[texture(2)]],
     constant LuminaOklabStyleUniforms& u [[buffer(0)]],
     uint2 gid [[thread_position_in_grid]]
 ) {
@@ -165,29 +153,32 @@ kernel void lumina_oklab_style_kernel(
     }
 
     float4 src = inTexture.read(offsetCoord(gid, u.inOffsetX, u.inOffsetY, inTexture.get_width(), inTexture.get_height()));
-    float3 linRGB = src.rgb;
 
-    // Preserve HDR headroom (> 1.0) gracefully while shaping the perceptual SDR/midtone range
-    float maxChan = max(max(linRGB.r, linRGB.g), linRGB.b);
-    float hdrHeadroom = max(maxChan - 1.0f, 0.0f);
+    // Split the HDR gain out so every curve below only sees 0...1, and multiply it back at the end:
+    // the result stays strictly increasing above SDR white and speculars keep their hue.
+    float3 straightRGB = unpremultiplied(src);
+    float hdrScale = max(1.0f, max(max(straightRGB.r, straightRGB.g), straightRGB.b));
+    float3 linRGB = straightRGB / hdrScale;
 
     float3 origLab = linearSRGBToOklab(linRGB);
     float3 lab = origLab;
 
-    // Semantic masks (Level 1 native matte / Level 2 Vision+Face / Oklab prior fallback)
-    float priorSkin = oklabSkinPrior(origLab);
-    float skinMask = priorSkin;
+    // Skin comes only from the semantic mask: guessing it from color tinted sand, wood and walls
+    float skinMask = 0.0f;
     if (u.hasExternalSkinMask != 0) {
-        float extSkin = clamp(skinMaskTex.read(offsetCoord(gid, u.skinOffsetX, u.skinOffsetY, skinMaskTex.get_width(), skinMaskTex.get_height())).r, 0.0f, 1.0f);
-        skinMask = clamp(max(extSkin, extSkin * 0.75f + priorSkin * 0.25f), 0.0f, 1.0f);
+        skinMask = clamp(skinMaskTex.read(offsetCoord(gid, u.skinOffsetX, u.skinOffsetY, skinMaskTex.get_width(), skinMaskTex.get_height())).r, 0.0f, 1.0f);
     }
-
 
     float L = lab.x;
     float sdrL = clamp(L, 0.0f, 1.0f);
     float midtoneBell = clamp(4.0f * sdrL * (1.0f - sdrL), 0.0f, 1.0f);
+    // Zero at pure black and pure white, so no style can tint or move the endpoints.
+    // (MSL leaves smoothstep undefined when edge0 >= edge1, hence 1 - smoothstep(0.85, 1.0).)
+    float shadowGuard = smoothstep(0.0f, 0.15f, sdrL);
+    float highlightGuard = 1.0f - smoothstep(0.85f, 1.0f, sdrL);
+    float midtoneWeight = shadowGuard * highlightGuard;
 
-    // 1. Style Profile Luma Curve (black toe lift, midtone S-curve contrast, highlight rolloff, skin luma lift)
+    // 1. Style Profile Luma Curve (black toe lift, midtone S-curve contrast, midtone lift)
     float styledL = L;
     if (abs(u.midtoneContrast) > 0.001f) {
         float sCurve = sdrL * sdrL * (3.0f - 2.0f * sdrL);
@@ -197,15 +188,8 @@ kernel void lumina_oklab_style_kernel(
     }
 
     if (abs(u.blackLift) > 0.001f) {
-        float toeWeight = pow(1.0f - sdrL, 2.4f);
+        float toeWeight = pow(1.0f - sdrL, 2.4f) * shadowGuard;
         styledL += u.blackLift * toeWeight;
-    }
-
-    if (abs(u.highlightRoll) > 0.001f) {
-        float highWeight = pow(sdrL, 2.2f);
-        // Protect HDR highlights above 1.0 from hard clipping
-        float hdrGuard = 1.0f / (1.0f + hdrHeadroom * 2.5f);
-        styledL += u.highlightRoll * 0.35f * highWeight * hdrGuard;
     }
 
     styledL += u.midLift * midtoneBell;
@@ -213,15 +197,22 @@ kernel void lumina_oklab_style_kernel(
     float skyMask = oklabSkyPrior(origLab);
     styledL += u.skyLift * skyMask;
 
-    if (abs(u.skinLumaBias) > 0.001f) {
-        styledL += u.skinLumaBias * skinMask * (0.45f + 0.55f * midtoneBell);
-    }
-
     // 2. 2D Pad Y-Axis (Tone: -1...+1) perceptual Oklab lightness shaping without clipping highlights
     if (abs(u.styleTone) > 0.001f) {
         // Shadow/lower-midtone lift (+) or depth (-); zero at black and at white so highlights never clip
         float oneMinus = 1.0f - sdrL;
         styledL += u.styleTone * 0.10f * 6.75f * sdrL * oneMinus * oneMinus;
+    }
+
+    // Highlight rolloff + skin luma bias. Pulling down fades out before white; pushing up is squeezed into the headroom left
+    // below white, which keeps the curve increasing (a plain faded lift inverted P&B INTENSO near L = 0.9).
+    float rollDelta = u.highlightRoll * 0.35f * pow(sdrL, 2.2f)
+        + u.skinLumaBias * skinMask * shadowGuard * (0.45f + 0.55f * midtoneBell);
+    if (rollDelta > 0.0f) {
+        float headroom = max(1.0f - styledL, 1e-4f);
+        styledL += headroom * (1.0f - exp(-rollDelta / headroom));
+    } else {
+        styledL += rollDelta * highlightGuard;
     }
 
     // Saturated colors keep their lightness (Apple lifts neutrals, not the red dress)
@@ -243,12 +234,10 @@ kernel void lumina_oklab_style_kernel(
         float colorKeep = 1.0f - clamp(u.stylePalette * 4.0f, 0.0f, 1.0f);
         float3 monoLab = float3(mix(origLab.x, lab.x, monoTone), origLab.y * colorKeep, origLab.z * colorKeep);
         float3 monoRGB = oklabToLinearSRGB(monoLab);
-        monoRGB = select(float3(0.0f), monoRGB, isfinite(monoRGB));
-        outTexture.write(float4(monoRGB, src.a), gid);
+        monoRGB = select(float3(0.0f), monoRGB * hdrScale, isfinite(monoRGB));
+        outTexture.write(float4(monoRGB * src.a, src.a), gid);
         return;
     } else {
-        // Tints fade out at pure black and at white/HDR highlights so clouds and speculars stay neutral
-        float endpointGuard = smoothstep(0.0f, 0.12f, sdrL) * (1.0f - smoothstep(0.86f, 1.0f, L));
         float chromaGuard = smoothstep(0.006f, 0.032f, origChroma);
         // Casts land on neutrals and muted colors; saturated colors keep their hue
         float satGuard = 1.0f - smoothstep(0.07f, 0.17f, origChroma);
@@ -263,8 +252,8 @@ kernel void lumina_oklab_style_kernel(
             ? mix(1.0f, 1.0f - u.skinProtection * 0.65f, skinMask)
             : 1.0f);
 
-        skinWeight *= endpointGuard;
-        envWeight *= endpointGuard;
+        skinWeight *= midtoneWeight;
+        envWeight *= midtoneWeight;
         lab.y += u.skinShiftA * skinWeight * (0.45f + 0.55f * midtoneBell);
         lab.z += u.skinShiftB * skinWeight * (0.45f + 0.55f * midtoneBell);
 
@@ -275,8 +264,8 @@ kernel void lumina_oklab_style_kernel(
         lab.z += u.skyShiftB * skyMask;
 
         // Split-toning (shadows vs highlights) attenuated on skin by skinProtection
-        float shadowWeight = endpointGuard * satGuard * pow(1.0f - sdrL, 2.1f) * mix(1.0f, 1.0f - u.skinProtection * 0.55f, skinMask);
-        float highWeight = endpointGuard * satGuard * pow(sdrL, 1.9f) * mix(1.0f, 1.0f - u.skinProtection * 0.45f, skinMask);
+        float shadowWeight = midtoneWeight * satGuard * pow(1.0f - sdrL, 2.1f) * mix(1.0f, 1.0f - u.skinProtection * 0.55f, skinMask);
+        float highWeight = midtoneWeight * satGuard * pow(sdrL, 1.9f) * mix(1.0f, 1.0f - u.skinProtection * 0.45f, skinMask);
         lab.y += u.shadowTintA * shadowWeight + u.highlightTintA * highWeight;
         lab.z += u.shadowTintB * shadowWeight + u.highlightTintB * highWeight;
 
@@ -296,8 +285,8 @@ kernel void lumina_oklab_style_kernel(
     float3 outRGB = oklabToLinearSRGB(finalLab);
 
     // Prevent negative NaN artifacts while preserving wide-gamut & HDR headroom
-    outRGB = select(float3(0.0f), outRGB, isfinite(outRGB));
-    outTexture.write(float4(outRGB, src.a), gid);
+    outRGB = select(float3(0.0f), outRGB * hdrScale, isfinite(outRGB));
+    outTexture.write(float4(outRGB * src.a, src.a), gid);
 }
 
 // MARK: - Layer 4: Optical Texture (Soft Skin Frequency Separation, Film Micro-Soft/Curve) + Grain + Vignette
@@ -348,7 +337,7 @@ static inline float3 edgePreservingBilateral(
             clamp(centerCoord.x + int(round(float(offsets[i].x) * stepPx)), 0, inWidth - 1),
             clamp(centerCoord.y + int(round(float(offsets[i].y) * stepPx)), 0, inHeight - 1)
         );
-        float3 s = tex.read(uint2(sampleCoord)).rgb;
+        float3 s = unpremultiplied(tex.read(uint2(sampleCoord)));
         float3 diff = s - centerRGB;
         float distSq = dot(diff, diff);
         float w = spatialWeights[i] * exp(-distSq * invTwoSigmaSq);
@@ -389,7 +378,7 @@ kernel void lumina_texture_grain_kernel(
     );
 
     float4 src = inTexture.read(uint2(inCoord));
-    float3 rgb = src.rgb;
+    float3 rgb = unpremultiplied(src);
 
     float2 uv = float2(
         globalX / max(u.fullWidth - 1.0f, 1.0f),
@@ -401,8 +390,6 @@ kernel void lumina_texture_grain_kernel(
         float skin = 0.0f;
         if (u.hasExternalSkinMask != 0) {
             skin = clamp(skinMaskTex.read(offsetCoord(gid, u.skinOffsetX, u.skinOffsetY, skinMaskTex.get_width(), skinMaskTex.get_height())).r, 0.0f, 1.0f);
-        } else {
-            skin = oklabSkinPrior(linearSRGBToOklab(rgb));
         }
 
         if (skin > 0.01f) {
@@ -428,7 +415,8 @@ kernel void lumina_texture_grain_kernel(
         rgb = mix(rgb, microSoft, clamp(t * 0.20f, 0.0f, 0.22f));
 
         // Analog toe lift (linear light) + smooth highlight shoulder compression preserving HDR > 1.0 gently
-        float3 toe = float3(0.008f, 0.0072f, 0.0068f) * t;
+        // Neutral toe that vanishes at pure black: a constant offset tinted and washed the shadows.
+        float toe = 0.0074f * t * smoothstep(0.0f, 0.004f, dot(rgb, float3(0.2126f, 0.7152f, 0.0722f)));
         float shoulderK = 0.09f * t;
         float3 compressed = rgb / (1.0f + max(rgb - 0.65f, 0.0f) * shoulderK);
         rgb = toe + compressed * (1.0f - 0.02f * t);
@@ -441,7 +429,9 @@ kernel void lumina_texture_grain_kernel(
         float3 bloom = max(bloomTex.read(offsetCoord(gid, u.bloomOffsetX, u.bloomOffsetY, bloomTex.get_width(), bloomTex.get_height())).rgb, float3(0.0f));
         float3 light = min(bloom * u.bloomStrength * float3(u.bloomTintR, u.bloomTintG, u.bloomTintB), float3(0.9f));
         float baseLuma = max(dot(rgb, float3(0.2126f, 0.7152f, 0.0722f)), 0.0f);
-        rgb += light / (1.0f + baseLuma);
+        // FILME halation glows around speculars; the core itself stays neutral white
+        float ring = (u.textureMode == 3) ? 1.0f - smoothstep(0.2f, 1.0f, baseLuma) : 1.0f;
+        rgb += light * ring / (1.0f + baseLuma);
     }
 
     // 3. GRANULAR (Procedural Organic Monochrome Film Grain — resolution-normalized & luminance-weighted)
@@ -485,5 +475,5 @@ kernel void lumina_texture_grain_kernel(
     }
 
     rgb = select(float3(0.0f), rgb, isfinite(rgb));
-    outTexture.write(float4(rgb, src.a), gid);
+    outTexture.write(float4(rgb * src.a, src.a), gid);
 }

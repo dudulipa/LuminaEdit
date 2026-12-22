@@ -23,7 +23,6 @@ public struct ExportSheet: View {
     @State private var shareActivityURL: ShareableFileItem?
     @State private var cachedShareFileURL: URL?
     @State private var cachedShareFormat: ExportFormat?
-    @Namespace private var formatNamespace
 
     private let fixedExportQuality: Double = 0.94
 
@@ -87,62 +86,20 @@ public struct ExportSheet: View {
                         if payload?.isHDR == true {
                             Text("· HDR")
                                 .font(theme.typography.captionEmphasized)
-                                .foregroundStyle(palette.accent)
+                                .foregroundStyle(palette.textSecondary)
                         }
                     }
                 }
 
                 Spacer(minLength: metrics.spacingXS)
 
-                Button {
-                    Haptics.lightTap()
+                LuminaGlassIconOrb(systemName: "xmark", accessibilityLabel: "Fechar exportação", size: metrics.editorControlSize) {
                     dismiss()
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(theme.typography.iconSmall)
-                        .foregroundStyle(palette.textSecondary)
-                        .frame(width: 32, height: 32)
-                        .contentShape(Circle())
-                        .luminaGlass(in: Circle(), interactive: true)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Fechar exportação")
             }
 
-            // Segmented Liquid Glass format selector: HEIC | JPEG
-            HStack(spacing: metrics.spacingXXS) {
-                ForEach(ExportFormat.allCases) { format in
-                    let isSelected = (selectedFormat == format)
-                    Button {
-                        guard selectedFormat != format else { return }
-                        Haptics.selection()
-                        withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
-                            selectedFormat = format
-                            savedSuccess = false
-                            errorMessage = nil
-                        }
-                    } label: {
-                        Text(format.displayName)
-                            .font(theme.typography.label)
-                            .foregroundStyle(isSelected ? palette.textPrimary : palette.textSecondary)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 34)
-                            .background {
-                                if isSelected {
-                                    Capsule()
-                                        .fill(palette.segmentedSelectedFill)
-                                        .shadow(color: palette.shadowSoft.opacity(0.35), radius: 2, y: 1)
-                                        .matchedGeometryEffect(id: "exportFormatPill", in: formatNamespace)
-                                }
-                            }
-                            .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(isSaving || isPreparingShare)
-                }
-            }
-            .padding(3)
-            .luminaGlassCapsule(interactive: true)
+            LuminaSegmentedControl(items: ExportFormat.allCases, selection: $selectedFormat, title: \.displayName)
+                .disabled(isSaving || isPreparingShare)
 
             if let errorMessage {
                 Text(errorMessage)
@@ -161,13 +118,11 @@ public struct ExportSheet: View {
                         if isSaving {
                             ProgressView()
                                 .tint(palette.confirmPillText)
-                        } else if savedSuccess {
-                            Image(systemName: "checkmark.circle.fill")
-                                .font(theme.typography.iconOrb)
-                                .transition(.scale.combined(with: .opacity))
                         } else {
-                            Image(systemName: "square.and.arrow.down")
-                                .font(theme.typography.iconMedium)
+                            Image(systemName: savedSuccess ? "checkmark.circle.fill" : "square.and.arrow.down")
+                                .font(theme.typography.iconOrb)
+                                .contentTransition(.symbolEffect(.replace))
+                                .symbolEffect(.bounce, value: savedSuccess)
                         }
 
                         Text(
@@ -218,11 +173,17 @@ public struct ExportSheet: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .task(id: isPhotoReady) {
             guard let activePayload = payload else { return }
+            let masks = await SemanticMaskEngine.shared.resolveMasks(for: activePayload, cacheKey: project.id.uuidString)
             previewImage = await ImagePipeline.shared.renderUIImageAsync(
                 source: activePayload.ciImage,
                 recipe: recipe,
+                masks: masks,
                 maxDimension: 220
             )
+        }
+        .onChange(of: selectedFormat) {
+            savedSuccess = false
+            errorMessage = nil
         }
         .onDisappear {
             cleanupCachedShareFile()
@@ -260,6 +221,7 @@ public struct ExportSheet: View {
         let format = selectedFormat
 
         do {
+            try await photoService.requestAddPermission()
             let tempURL = try await ExportService.exportToTemporaryFileAsync(
                 payload: activePayload,
                 recipe: recipe,

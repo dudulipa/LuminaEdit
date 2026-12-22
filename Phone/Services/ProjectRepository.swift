@@ -56,12 +56,12 @@ public final class ProjectRepository {
 
     private func loadFromDisk() {
         guard let data = try? Data(contentsOf: Self.projectsFileURL) else { return }
-        if let decoded = try? codec.decodeEnvelope([ProjectDocument].self, from: data) {
-            self.projects = decoded.sorted(by: { $0.updatedAt > $1.updatedAt })
-            return
+        let decoded = try? codec.decodeEnvelope([LossyElement<ProjectDocument>].self, from: data)
+        self.projects = (decoded ?? []).compactMap(\.value).sorted(by: { $0.updatedAt > $1.updatedAt })
+        // Anything unreadable: keep a copy of the file, so the next save never destroys the user's edits.
+        if decoded == nil || projects.count < (decoded?.count ?? 0) {
+            backUpUnreadableProjectsFile()
         }
-        // Unreadable file: keep a copy before starting empty, so the next save never destroys the user's edits.
-        backUpUnreadableProjectsFile()
     }
 
     private func backUpUnreadableProjectsFile() {
@@ -85,22 +85,16 @@ public final class ProjectRepository {
         title: String,
         source: ProjectSource,
         pixelWidth: Int = 4032,
-        pixelHeight: Int = 3024,
-        initialStyle: PhotographicStyleID? = nil
+        pixelHeight: Int = 3024
     ) -> ProjectDocument {
-        if initialStyle == nil, let existing = projects.first(where: { $0.source == source }) {
+        if let existing = projects.first(where: { $0.source == source }) {
             return existing
-        }
-
-        var recipe = EditRecipe.neutral
-        if let style = initialStyle {
-            recipe.applyStyle(style)
         }
 
         let doc = ProjectDocument(
             title: title,
             source: source,
-            recipe: recipe,
+            recipe: .neutral,
             pixelWidth: pixelWidth,
             pixelHeight: pixelHeight
         )
@@ -138,8 +132,14 @@ public final class ProjectRepository {
     }
 
     public func deleteProject(id: UUID) {
+        guard let removed = projects.first(where: { $0.id == id }) else { return }
         projects.removeAll(where: { $0.id == id })
         persistProjects()
+        // Duplicates share the imported original: delete the file only with its last project
+        if case .importedFile(let fileName) = removed.source,
+           !projects.contains(where: { $0.source == removed.source }) {
+            try? FileManager.default.removeItem(at: Self.importedFileURL(fileName: fileName))
+        }
     }
 
     public func toggleFavorite(projectID: UUID) {
@@ -198,10 +198,5 @@ public final class ProjectRepository {
         } catch {
             return nil
         }
-    }
-
-    public static func loadImportedCIImage(fileName: String) -> CIImage? {
-        let url = importedFileURL(fileName: fileName)
-        return PhotoIngestionService.loadPayload(from: url)?.ciImage
     }
 }

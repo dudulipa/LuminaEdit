@@ -39,8 +39,8 @@ final class StyleEngineSafetyTests: XCTestCase {
     }
 
     /// Renders through the full pipeline and reads back linear extended-sRGB floats (row-major, top row first).
-    private func render(_ source: CIImage, _ recipe: EditRecipe) -> (pixels: [SIMD4<Float>], width: Int) {
-        let out = pipeline.renderCIImage(source: source, recipe: recipe, masks: nil, applyGeometry: true, includeMetalPost: true)
+    private func render(_ source: CIImage, _ recipe: EditRecipe, masks: SemanticMaskSet? = nil) -> (pixels: [SIMD4<Float>], width: Int) {
+        let out = pipeline.renderCIImage(source: source, recipe: recipe, masks: masks, applyGeometry: true, includeMetalPost: true)
         let w = Int(out.extent.width)
         let h = Int(out.extent.height)
         var buf = [Float](repeating: 0, count: w * h * 4)
@@ -331,6 +331,166 @@ final class StyleEngineSafetyTests: XCTestCase {
             XCTAssertEqual(gps?[kCGImagePropertyGPSLatitudeRef as String] as? String, "S", "\(format)")
             XCTAssertEqual((props[kCGImagePropertyOrientation as String] as? Int) ?? 1, 1, "\(format): pixels are already upright")
         }
+    }
+
+    /// Neutral ramp 0 → 3.0 and Display P3 colours outside sRGB, every style with every texture at 100.
+    func testNeutralAndWideGamutRampsStayFiniteAndMonotonic() {
+        let grey = makeImage(width: 256, height: 8) { x, _ in
+            let v = Float(x) / 255 * 3
+            return SIMD4<Float>(v, v, v, 1)
+        }
+        let p3 = makeImage(width: 256, height: 8) { x, _ in
+            let v = Float(x) / 255 * 3
+            return SIMD4<Float>(-0.2247 * v, 1.0419 * v, -0.0786 * v, 1)
+        }
+        for style in PhotographicStyleID.allCases {
+            for mode in textureModes {
+                for (name, source) in [("grey", grey), ("p3", p3)] {
+                    let out = render(source, recipe(style, texture: mode))
+                    let row = Array(out.pixels[(out.width * 4)..<(out.width * 5)])
+                    XCTAssertTrue(row.allSatisfy { $0.x.isFinite && $0.y.isFinite && $0.z.isFinite }, "\(style)+\(mode) \(name)")
+                    for x in 1..<row.count where luma(row[x]) < luma(row[x - 1]) - 0.004 * max(1, luma(row[x - 1])) {
+                        XCTFail("\(style)+\(mode) \(name): inverted at \(x) (\(luma(row[x - 1])) -> \(luma(row[x])))")
+                        break
+                    }
+                }
+            }
+        }
+    }
+
+    /// Pure black stays black and pure white stays neutral white with every texture at full strength.
+    func testEndpointsSurviveEveryTexture() {
+        for value: Float in [0, 1] {
+            let src = makeImage(width: 48, height: 48) { _, _ in SIMD4<Float>(value, value, value, 1) }
+            for style in PhotographicStyleID.allCases {
+                for mode in textureModes {
+                    let out = render(src, recipe(style, texture: mode))
+                    let p = out.pixels[out.width * 24 + 24]
+                    let label = "\(style)+\(mode) on \(value): \(p)"
+                    XCTAssertLessThan(max(p.x, p.y, p.z) - min(p.x, p.y, p.z), 0.03, label)
+                    if value == 0 {
+                        XCTAssertLessThan(max(p.x, p.y, p.z), 0.012, label)
+                    } else {
+                        XCTAssertGreaterThan(min(p.x, p.y, p.z), 0.93, label)
+                    }
+                }
+            }
+        }
+    }
+
+    /// Skin-coloured sand with nobody in the picture: PELE SUAVE must not touch it.
+    func testSoftSkinDoesNothingWithoutAPerson() {
+        let sand = makeImage(width: 64, height: 64) { x, y in
+            (x / 2 + y / 2).isMultiple(of: 2) ? SIMD4<Float>(0.62, 0.36, 0.24, 1) : SIMD4<Float>(0.57, 0.33, 0.22, 1)
+        }
+        let plain = render(sand, .neutral)
+        let soft = render(sand, recipe(.standard, texture: .softSkin))
+        for (a, b) in zip(plain.pixels, soft.pixels) {
+            XCTAssertEqual(a.x, b.x, accuracy: 0.001)
+        }
+
+        let skin = SemanticMaskSet(skinMask: CIImage(color: .white).cropped(to: sand.extent))
+        let smoothed = render(sand, recipe(.standard, texture: .softSkin), masks: skin)
+        let difference = zip(plain.pixels, smoothed.pixels).map { abs($0.x - $1.x) }.max() ?? 0
+        XCTAssertGreaterThan(difference, 0.003, "PELE SUAVE has no effect inside the skin mask")
+    }
+
+    func testMaskEngineReturnsNoSkinForAnEmptyScene() {
+        let gradient = makeImage(width: 320, height: 240) { x, y in
+            SIMD4<Float>(0.6 * Float(x) / 320, 0.4 * Float(y) / 240, 0.3, 1)
+        }
+        XCTAssertNil(SemanticMaskEngine.shared.computeMasks(for: IngestedPhotoPayload(ciImage: gradient)).skinMask)
+    }
+
+    /// The matte follows the photo: same extent, eyes excluded, background 0.
+    func testEmbeddedSkinMatteIsAlignedToThePhoto() throws {
+        let photo = MockDataSource.shared.ciImage(for: "portrait_garden")
+        let payload = IngestedPhotoPayload(ciImage: photo, embeddedSkinMatte: MockDataSource.shared.skinMatte(for: "portrait_garden"))
+        let mask = try XCTUnwrap(SemanticMaskEngine.shared.computeMasks(for: payload).skinMask)
+        XCTAssertEqual(mask.extent, photo.extent)
+        XCTAssertGreaterThan(sample(mask, x: 390, y: 1200 - 600), 0.9, "cheek")
+        XCTAssertLessThan(sample(mask, x: 404, y: 1200 - 492), 0.35, "eye")
+        XCTAssertLessThan(sample(mask, x: 60, y: 1200 - 200), 0.02, "background")
+    }
+
+    /// Crop, rotation and mirror move the mask exactly like the photo: soft skin only acts on the marked half.
+    func testMaskFollowsGeometry() {
+        let src = makeImage(width: 64, height: 32) { x, y in
+            (x / 2 + y / 2).isMultiple(of: 2) ? SIMD4<Float>(0.62, 0.36, 0.24, 1) : SIMD4<Float>(0.57, 0.33, 0.22, 1)
+        }
+        let leftHalf = CIImage(color: .white).cropped(to: CGRect(x: 0, y: 0, width: 32, height: 32))
+            .composited(over: CIImage(color: .black).cropped(to: src.extent))
+        for (turns, flip) in [(0, false), (0, true), (1, false), (2, false), (3, true)] {
+            var plainRecipe = EditRecipe.neutral
+            plainRecipe.quarterTurns = turns
+            plainRecipe.flipHorizontal = flip
+            var softRecipe = recipe(.standard, texture: .softSkin)
+            softRecipe.quarterTurns = turns
+            softRecipe.flipHorizontal = flip
+            let plain = render(src, plainRecipe)
+            let soft = render(src, softRecipe, masks: SemanticMaskSet(skinMask: leftHalf))
+            // Where the marked half lands, using the geometry stage itself on a white/black picture
+            let marker = render(leftHalf, plainRecipe)
+            var inside: Float = 0
+            var outside: Float = 0
+            for i in plain.pixels.indices {
+                let change = abs(plain.pixels[i].x - soft.pixels[i].x)
+                if marker.pixels[i].x > 0.5 { inside = max(inside, change) } else { outside = max(outside, change) }
+            }
+            XCTAssertGreaterThan(inside, 0.003, "turns \(turns) flip \(flip)")
+            XCTAssertLessThan(outside, 0.001, "turns \(turns) flip \(flip)")
+        }
+    }
+
+    /// Positive Altas Luzes brightens, and Brancos never clips HDR values.
+    func testLightControlsReachHighlights() {
+        let src = makeImage(width: 32, height: 8) { x, _ in
+            x < 16 ? SIMD4<Float>(0.55, 0.55, 0.55, 1) : SIMD4<Float>(2.5, 2.5, 2.5, 1)
+        }
+        let base = render(src, .neutral)
+        var brighter = EditRecipe.neutral
+        brighter.highlights = 1
+        XCTAssertGreaterThan(render(src, brighter).pixels[8].x, base.pixels[8].x + 0.01)
+        for whites in [-1.0, 1.0] {
+            var r = EditRecipe.neutral
+            r.whites = whites
+            XCTAssertGreaterThan(render(src, r).pixels[24].x, 1.5, "whites \(whites) clipped HDR")
+        }
+    }
+
+    /// Semi-transparent pixels are edited on their straight colour, so edges get no dark or bright fringe.
+    func testPremultipliedAlphaIsRespected() {
+        let colour = SIMD3<Float>(0.40, 0.30, 0.22)
+        let src = makeImage(width: 32, height: 8) { x, _ in
+            let a: Float = x < 16 ? 1 : 0.5
+            return SIMD4<Float>(colour * a, a)
+        }
+        for mode in [PhotoTextureMode.standard, .film] {
+            let out = render(src, recipe(.gold, texture: mode))
+            let opaque = out.pixels[out.width * 4 + 4]
+            let half = out.pixels[out.width * 4 + 28]
+            XCTAssertEqual(half.w, 0.5, accuracy: 0.01)
+            XCTAssertEqual(half.x / half.w, opaque.x, accuracy: 0.02, "\(mode)")
+            XCTAssertEqual(half.z / half.w, opaque.z, accuracy: 0.02, "\(mode)")
+        }
+    }
+
+    /// Same picture at preview and export size: grain has the same strength and the average colour does not move.
+    func testGrainMatchesBetweenPreviewAndExport() {
+        func statistics(_ edge: Int) -> (mean: Float, deviation: Float) {
+            let src = CIImage(color: CIColor(red: 0.5, green: 0.5, blue: 0.5)).cropped(to: CGRect(x: 0, y: 0, width: edge, height: edge))
+            var r = EditRecipe.neutral
+            r.isGrainEnabled = true
+            r.grainIntensity = 100
+            let values = render(src, r).pixels.map { luma($0) }
+            let mean = values.reduce(0, +) / Float(values.count)
+            return (mean, (values.map { ($0 - mean) * ($0 - mean) }.reduce(0, +) / Float(values.count)).squareRoot())
+        }
+        let preview = statistics(750)
+        let export = statistics(1500)
+        XCTAssertGreaterThan(preview.deviation, 0.002)
+        XCTAssertEqual(preview.mean, export.mean, accuracy: 0.004)
+        XCTAssertEqual(export.deviation / preview.deviation, 1, accuracy: 0.35)
     }
 
     /// Display-referred (gamma-encoded Display P3) value of one pixel, 0...1.

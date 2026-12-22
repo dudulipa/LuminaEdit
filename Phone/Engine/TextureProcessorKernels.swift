@@ -13,8 +13,6 @@ private struct LuminaOklabStyleUniforms {
 
     var styleFamily: Int32
     var hasExternalSkinMask: Int32
-    var hasExternalPersonMask: Int32
-    var reserved0: Int32
 
     var skinShiftA: Float
     var skinShiftB: Float
@@ -41,8 +39,6 @@ private struct LuminaOklabStyleUniforms {
     var skinOffsetX: Float
     var skinOffsetY: Float
 
-    var personOffsetX: Float
-    var personOffsetY: Float
     var midLift: Float
     var skyLift: Float
 }
@@ -61,7 +57,6 @@ private struct LuminaTextureGrainUniforms {
 
     var vignette: Float
     var seed: Float
-    var monochrome: Float
     var hasExternalSkinMask: Int32
 
     var fullWidth: Float
@@ -72,7 +67,6 @@ private struct LuminaTextureGrainUniforms {
     var inputOffsetX: Float
     var inputOffsetY: Float
     var resStep: Float
-    var pad0: Float
 
     var skinOffsetX: Float
     var skinOffsetY: Float
@@ -122,7 +116,6 @@ final class LuminaMetalKernelRegistry: @unchecked Sendable {
 final class LuminaOklabStyleProcessorKernel: CIImageProcessorKernel {
     static let argRecipeKey = "recipe"
     static let argHasSkinMaskKey = "hasSkinMask"
-    static let argHasPersonMaskKey = "hasPersonMask"
 
     override class var outputFormat: CIFormat { .RGBAh }
 
@@ -140,10 +133,9 @@ final class LuminaOklabStyleProcessorKernel: CIImageProcessorKernel {
         output: CIImageProcessorOutput
     ) throws {
         guard let inputs,
-              inputs.count >= 3,
+              inputs.count >= 2,
               let inTex = inputs[0].metalTexture,
               let skinTex = inputs[1].metalTexture,
-              let personTex = inputs[2].metalTexture,
               let outTex = output.metalTexture,
               let cmdBuf = output.metalCommandBuffer,
               let pipeline = LuminaMetalKernelRegistry.shared.oklabStylePipeline,
@@ -160,11 +152,9 @@ final class LuminaOklabStyleProcessorKernel: CIImageProcessorKernel {
         }
 
         let hasSkin = (arguments?[argHasSkinMaskKey] as? Bool) ?? false
-        let hasPerson = (arguments?[argHasPersonMaskKey] as? Bool) ?? false
         let outRegion = output.region
         let inOff = texelOffset(output: outRegion, input: inputs[0].region)
         let skinOff = texelOffset(output: outRegion, input: inputs[1].region)
-        let personOff = texelOffset(output: outRegion, input: inputs[2].region)
 
         var uniforms = LuminaOklabStyleUniforms(
             styleTone: Float(recipe.normalizedStyleTone),
@@ -173,8 +163,6 @@ final class LuminaOklabStyleProcessorKernel: CIImageProcessorKernel {
             monochrome: profile.isMonochrome ? 1.0 : 0.0,
             styleFamily: familyCode,
             hasExternalSkinMask: hasSkin ? 1 : 0,
-            hasExternalPersonMask: hasPerson ? 1 : 0,
-            reserved0: 0,
             skinShiftA: Float(profile.oklabSkinShiftA),
             skinShiftB: Float(profile.oklabSkinShiftB),
             skinLumaBias: Float(profile.oklabSkinLumaBias),
@@ -195,8 +183,6 @@ final class LuminaOklabStyleProcessorKernel: CIImageProcessorKernel {
             inOffsetY: inOff.y,
             skinOffsetX: skinOff.x,
             skinOffsetY: skinOff.y,
-            personOffsetX: personOff.x,
-            personOffsetY: personOff.y,
             midLift: Float(profile.oklabMidLift),
             skyLift: Float(profile.oklabSkyLift)
         )
@@ -205,8 +191,7 @@ final class LuminaOklabStyleProcessorKernel: CIImageProcessorKernel {
         encoder.setComputePipelineState(pipeline)
         encoder.setTexture(inTex, index: 0)
         encoder.setTexture(skinTex, index: 1)
-        encoder.setTexture(personTex, index: 2)
-        encoder.setTexture(outTex, index: 3)
+        encoder.setTexture(outTex, index: 2)
         encoder.setBytes(&uniforms, length: MemoryLayout<LuminaOklabStyleUniforms>.stride, index: 0)
 
         let w = outTex.width
@@ -232,7 +217,8 @@ final class LuminaTextureGrainProcessorKernel: CIImageProcessorKernel {
     static let argRecipeKey = "recipe"
     static let argHasSkinMaskKey = "hasSkinMask"
     static let argFullExtentKey = "fullExtent"
-    static let argSeedKey = "seed"
+    /// One seed for the viewport, thumbnails and export, so the saved grain is the grain on screen.
+    static let grainSeed: Float = 1.0
     static let argEffectiveGrainKey = "effectiveGrain"
     static let argHasBloomKey = "hasBloom"
 
@@ -240,6 +226,12 @@ final class LuminaTextureGrainProcessorKernel: CIImageProcessorKernel {
 
     override class func formatForInput(at input: Int32) -> CIFormat {
         .RGBAh
+    }
+
+    /// Filter radius scale relative to a 720 px short edge. The cap must stay above 48 MP (6048 / 720 = 8.4),
+    /// or the export comes out softened less than the preview.
+    private static func resolutionStep(for extent: CGRect) -> CGFloat {
+        min(max(min(extent.width, extent.height) / 720.0, 1.0), 12.0)
     }
 
     override class func roi(forInput input: Int32, arguments: [String: Any]?, outputRect: CGRect) -> CGRect {
@@ -251,9 +243,7 @@ final class LuminaTextureGrainProcessorKernel: CIImageProcessorKernel {
         guard recipe.textureMode == .softSkin || recipe.textureMode == .film else {
             return outputRect
         }
-        let minDim = min(fullExtent.width, fullExtent.height)
-        let resStep = min(max(minDim / 720.0, 1.0), 6.0)
-        let pad = ceil(resStep * 5.0)
+        let pad = ceil(resolutionStep(for: fullExtent) * 5.0)
         return outputRect.insetBy(dx: -pad, dy: -pad).intersection(fullExtent)
     }
 
@@ -284,10 +274,7 @@ final class LuminaTextureGrainProcessorKernel: CIImageProcessorKernel {
         }
 
         let hasSkin = (arguments?[argHasSkinMaskKey] as? Bool) ?? false
-        let seed = (arguments?[argSeedKey] as? Float) ?? 1.0
         let effectiveGrain = (arguments?[argEffectiveGrainKey] as? Float) ?? 0.0
-        let minDim = Float(min(fullExtent.width, fullExtent.height))
-        let resStep = min(max(minDim / 720.0, 1.0), 6.0)
 
         let inRegion = inputs[0].region
         let outRegion = output.region
@@ -304,7 +291,7 @@ final class LuminaTextureGrainProcessorKernel: CIImageProcessorKernel {
             switch recipe.textureMode {
             case .glow:
                 bloomStrength = t * 0.19
-                tint = (1.0, 1.0, 0.96)
+                tint = (1.0, 1.0, 1.0)
             case .film:
                 bloomStrength = t * 0.24
                 tint = isMono ? (0.55, 0.55, 0.55) : (1.0, 0.36, 0.14)
@@ -319,8 +306,7 @@ final class LuminaTextureGrainProcessorKernel: CIImageProcessorKernel {
             grainAmount: effectiveGrain,
             grainSize: Float(recipe.normalizedGrainSize),
             vignette: Float(recipe.vignette),
-            seed: seed,
-            monochrome: recipe.styleID.profile.isMonochrome ? 1.0 : 0.0,
+            seed: grainSeed,
             hasExternalSkinMask: hasSkin ? 1 : 0,
             fullWidth: Float(max(fullExtent.width, 1.0)),
             fullHeight: Float(max(fullExtent.height, 1.0)),
@@ -328,8 +314,7 @@ final class LuminaTextureGrainProcessorKernel: CIImageProcessorKernel {
             tileOriginY: Float(fullExtent.maxY - outRegion.maxY),
             inputOffsetX: Float(outRegion.origin.x - inRegion.origin.x),
             inputOffsetY: Float(inRegion.maxY - outRegion.maxY),
-            resStep: resStep,
-            pad0: 0,
+            resStep: Float(resolutionStep(for: fullExtent)),
             skinOffsetX: skinOff.x,
             skinOffsetY: skinOff.y,
             bloomOffsetX: bloomOff.x,

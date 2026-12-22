@@ -18,9 +18,9 @@ public enum RootTab: String, CaseIterable, Identifiable, Sendable {
 
     public var iconName: String {
         switch self {
-        case .home: return "sparkles.rectangle.stack"
+        case .home: return "house"
         case .device: return "photo.on.rectangle"
-        case .edits: return "slider.horizontal.below.square.filled.and.square"
+        case .edits: return "square.stack"
         }
     }
 }
@@ -102,11 +102,11 @@ public struct LaunchConfiguration: Sendable {
             scenario = .stylesTextureFilmGrain
         case "stylestextureruler", "editor-styles-texture-ruler":
             scenario = .stylesTextureRuler
-        case "adjustments":
+        case "adjustments", "editor-adjustments":
             scenario = .adjustments
-        case "crop":
+        case "crop", "editor-crop":
             scenario = .crop
-        case "export", "editor-export-sheet":
+        case "export", "editor-export":
             scenario = .export
         default:
             scenario = nil

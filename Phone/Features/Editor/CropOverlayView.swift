@@ -42,7 +42,7 @@ public struct CropOverlayView: View {
                 // Rule-of-thirds optical viewfinder lines + border
                 Canvas { context, _ in
                     let borderPath = Path(box)
-                    context.stroke(borderPath, with: .color(palette.textOnPhoto.opacity(0.90)), lineWidth: 1.2)
+                    context.stroke(borderPath, with: .color(palette.textOnPhoto.opacity(0.80)), lineWidth: 1.0)
 
                     let thirdW = box.width / 3.0
                     let thirdH = box.height / 3.0
@@ -56,7 +56,7 @@ public struct CropOverlayView: View {
                         grid.move(to: CGPoint(x: box.minX, y: y))
                         grid.addLine(to: CGPoint(x: box.maxX, y: y))
                     }
-                    context.stroke(grid, with: .color(palette.textOnPhoto.opacity(0.32)), lineWidth: 0.7)
+                    context.stroke(grid, with: .color(palette.textOnPhoto.opacity(0.35)), lineWidth: 0.5)
 
                     // Precision corner L-brackets
                     let arm: CGFloat = min(20, min(box.width, box.height) * 0.25)
@@ -78,7 +78,7 @@ public struct CropOverlayView: View {
                     brackets.addLine(to: CGPoint(x: box.maxX, y: box.maxY))
                     brackets.addLine(to: CGPoint(x: box.maxX, y: box.maxY - arm))
 
-                    context.stroke(brackets, with: .color(palette.accent), lineWidth: 3.0)
+                    context.stroke(brackets, with: .color(palette.textOnPhoto), lineWidth: 3.0)
                 }
                 .allowsHitTesting(false)
 
@@ -105,21 +105,17 @@ public struct CropOverlayView: View {
                     )
 
                 // 4 Corner drag handles (44x44 ergonomic hit areas)
-                cornerHandle(corner: .topLeft, at: CGPoint(x: box.minX, y: box.minY), in: imageFrame)
-                cornerHandle(corner: .topRight, at: CGPoint(x: box.maxX, y: box.minY), in: imageFrame)
-                cornerHandle(corner: .bottomLeft, at: CGPoint(x: box.minX, y: box.maxY), in: imageFrame)
-                cornerHandle(corner: .bottomRight, at: CGPoint(x: box.maxX, y: box.maxY), in: imageFrame)
+                cornerHandle(left: true, top: true, at: CGPoint(x: box.minX, y: box.minY), in: imageFrame)
+                cornerHandle(left: false, top: true, at: CGPoint(x: box.maxX, y: box.minY), in: imageFrame)
+                cornerHandle(left: true, top: false, at: CGPoint(x: box.minX, y: box.maxY), in: imageFrame)
+                cornerHandle(left: false, top: false, at: CGPoint(x: box.maxX, y: box.maxY), in: imageFrame)
             }
         }
     }
 
-    private enum Corner {
-        case topLeft, topRight, bottomLeft, bottomRight
-    }
-
-    private func cornerHandle(corner: Corner, at point: CGPoint, in imageFrame: CGRect) -> some View {
+    private func cornerHandle(left: Bool, top: Bool, at point: CGPoint, in imageFrame: CGRect) -> some View {
         Color.clear
-            .frame(width: 44, height: 44)
+            .frame(width: theme.metrics.touchTarget, height: theme.metrics.touchTarget)
             .contentShape(Rectangle())
             .position(point)
             .gesture(
@@ -127,52 +123,14 @@ public struct CropOverlayView: View {
                     .onChanged { value in
                         if dragStartRect == nil { dragStartRect = recipe.cropRect }
                         guard let start = dragStartRect, imageFrame.width > 0, imageFrame.height > 0 else { return }
-                        let dx = Double(value.translation.width / imageFrame.width)
-                        let dy = Double(value.translation.height / imageFrame.height)
-                        let minSize = 0.16
-
-                        var x = start.x
-                        var y = start.y
-                        var w = start.width
-                        var h = start.height
-
-                        switch corner {
-                        case .topLeft:
-                            let clampedDX = min(dx, start.width - minSize)
-                            let clampedDY = min(dy, start.height - minSize)
-                            x = max(0, start.x + clampedDX)
-                            y = max(0, start.y + clampedDY)
-                            w = (start.x + start.width) - x
-                            h = (start.y + start.height) - y
-
-                        case .topRight:
-                            let clampedDY = min(dy, start.height - minSize)
-                            y = max(0, start.y + clampedDY)
-                            w = min(1.0 - start.x, max(minSize, start.width + dx))
-                            h = (start.y + start.height) - y
-
-                        case .bottomLeft:
-                            let clampedDX = min(dx, start.width - minSize)
-                            x = max(0, start.x + clampedDX)
-                            w = (start.x + start.width) - x
-                            h = min(1.0 - start.y, max(minSize, start.height + dy))
-
-                        case .bottomRight:
-                            w = min(1.0 - start.x, max(minSize, start.width + dx))
-                            h = min(1.0 - start.y, max(minSize, start.height + dy))
-                        }
-
-                        // Enforce locked aspect ratio if selected
-                        if let targetRatio = lockedNormalizedRatio {
-                            let desiredH = w / targetRatio
-                            if desiredH <= (1.0 - y) && desiredH >= minSize {
-                                h = desiredH
-                            } else {
-                                w = min(1.0 - x, max(minSize, h * targetRatio))
-                            }
-                        }
-
-                        recipe.cropRect = NormalizedRect(x: x, y: y, width: w, height: h).clamped(minSize: minSize)
+                        recipe.cropRect = CropMath.resize(
+                            start,
+                            movingLeft: left,
+                            movingTop: top,
+                            dx: Double(value.translation.width / imageFrame.width),
+                            dy: Double(value.translation.height / imageFrame.height),
+                            ratio: lockedNormalizedRatio
+                        )
                     }
                     .onEnded { _ in
                         dragStartRect = nil
@@ -203,7 +161,7 @@ public struct CropOverlayView: View {
     }
 }
 
-/// Bottom tray controls for straighten angle, aspect ratios, 90-degree rotation, and flips.
+/// Rotate, flip, straighten and aspect ratio.
 public struct CropControlsTray: View {
     @Environment(ThemeManager.self) private var theme
 
@@ -218,142 +176,99 @@ public struct CropControlsTray: View {
     }
 
     public var body: some View {
-        let palette = theme.palette
         let metrics = theme.metrics
 
         VStack(spacing: metrics.spacingSM) {
-            // Precision straighten dial (-45 to +45 degrees)
-            HapticSlider(
-                title: "Endireitar",
-                value: $recipe.straightenAngle,
-                range: -45.0...45.0,
-                defaultValue: 0.0,
-                unitSuffix: "°",
-                displayMultiplier: 1.0,
-                decimals: 1,
-                onCommit: onCommit
-            )
-
-            // Quick geometry action pills (Rotate, Flip H, Flip V, Reset)
-            HStack(spacing: metrics.spacingXS) {
-                geometryActionButton(icon: "rotate.right", label: "90°") {
-                    recipe.quarterTurns = (recipe.quarterTurns + 1) % 4
-                    recipe.cropRect = .full
-                    onCommit()
-                }
-                geometryActionButton(icon: "arrow.left.and.right.righttriangle.left.righttriangle.right", label: "Espelhar H", active: recipe.flipHorizontal) {
-                    recipe.flipHorizontal.toggle()
-                    onCommit()
-                }
-                geometryActionButton(icon: "arrow.up.and.down.righttriangle.up.righttriangle.down", label: "Espelhar V", active: recipe.flipVertical) {
-                    recipe.flipVertical.toggle()
-                    onCommit()
-                }
-                geometryActionButton(icon: "arrow.counterclockwise", label: "Zerar", disabled: !recipe.hasGeometryEdits) {
-                    recipe.straightenAngle = 0
-                    recipe.quarterTurns = 0
-                    recipe.flipHorizontal = false
-                    recipe.flipVertical = false
-                    recipe.aspectRatio = .original
-                    recipe.cropRect = .full
-                    onCommit()
-                }
-            }
-
-            // Aspect Ratio Presets
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    ForEach(AspectRatioPreset.allCases) { preset in
-                        let selected = (recipe.aspectRatio == preset)
-                        Button {
-                            Haptics.selection()
-                            applyAspectRatio(preset)
-                        } label: {
-                            Text(preset.displayName)
-                                .font(theme.typography.telemetrySmall)
-                                .monospacedDigit()
-                                .foregroundStyle(selected ? palette.textPrimary : palette.textSecondary)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 7)
-                                .background(
-                                    Capsule().fill(selected ? palette.glassSelectionFill : palette.surfaceElevated)
-                                )
-                                .overlay(
-                                    Capsule().strokeBorder(selected ? palette.accent : palette.hairline, lineWidth: selected ? 1.0 : metrics.hairline)
-                                )
-                        }
-                        .buttonStyle(.plain)
+            LuminaGlassGroup(spacing: metrics.spacingXS) {
+                HStack(spacing: metrics.spacingXS) {
+                    geometryButton("rotate.right", "Girar 90 graus") {
+                        // The frame turns with the photo: a new image shape needs the chosen aspect fitted again
+                        recipe.quarterTurns = (recipe.quarterTurns + 1) % 4
+                        recipe.cropRect = CropMath.centeredRect(for: recipe.aspectRatio, imageAspect: 1 / Double(imageAspectRatio))
+                    }
+                    geometryButton("arrow.left.and.right.righttriangle.left.righttriangle.right", "Espelhar na horizontal", isActive: recipe.flipHorizontal) {
+                        recipe.flipHorizontal.toggle()
+                        recipe.cropRect.x = 1 - recipe.cropRect.x - recipe.cropRect.width
+                    }
+                    geometryButton("arrow.up.and.down.righttriangle.up.righttriangle.down", "Espelhar na vertical", isActive: recipe.flipVertical) {
+                        recipe.flipVertical.toggle()
+                        recipe.cropRect.y = 1 - recipe.cropRect.y - recipe.cropRect.height
+                    }
+                    Spacer()
+                    geometryButton("arrow.counterclockwise", "Redefinir recorte", isDisabled: !recipe.hasGeometryEdits) {
+                        recipe.straightenAngle = 0
+                        recipe.quarterTurns = 0
+                        recipe.flipHorizontal = false
+                        recipe.flipVertical = false
+                        recipe.aspectRatio = .original
+                        recipe.cropRect = .full
                     }
                 }
             }
+
+            PrecisionDial(
+                title: "Endireitar",
+                value: $recipe.straightenAngle,
+                range: -45...45,
+                tickCount: 91,
+                displayMultiplier: 1,
+                decimals: 1,
+                unit: "°",
+                onCommit: onCommit
+            )
+
+            aspectRatioRow
         }
     }
 
-    private func geometryActionButton(
-        icon: String,
-        label: String,
-        active: Bool = false,
-        disabled: Bool = false,
-        action: @escaping () -> Void
-    ) -> some View {
+    private var aspectRatioRow: some View {
         let palette = theme.palette
         let metrics = theme.metrics
 
-        return Button {
-            Haptics.lightTap()
-            action()
-        } label: {
-            VStack(spacing: 4) {
-                Image(systemName: icon)
-                    .font(theme.typography.label)
-                Text(label)
-                    .font(theme.typography.micro)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+        return ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: metrics.spacingXXS) {
+                ForEach(AspectRatioPreset.allCases) { preset in
+                    let isSelected = recipe.aspectRatio == preset
+                    Button {
+                        Haptics.selection()
+                        withAnimation(.snappy(duration: 0.25)) {
+                            recipe.aspectRatio = preset
+                            // "Livre" keeps the current frame and only unlocks it
+                            if preset != .free {
+                                recipe.cropRect = CropMath.centeredRect(for: preset, imageAspect: Double(imageAspectRatio))
+                            }
+                        }
+                        onCommit()
+                    } label: {
+                        Text(preset.displayName)
+                            .font(theme.typography.stylePill)
+                            .monospacedDigit()
+                            .foregroundStyle(isSelected ? palette.textPrimary : palette.textSecondary)
+                            .padding(.horizontal, metrics.spacingSM)
+                            .frame(height: metrics.segmentHeight)
+                            .background(isSelected ? palette.glassSelectionFill : .clear, in: Capsule())
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                }
             }
-            .foregroundStyle(disabled ? palette.textTertiary : (active ? palette.accent : palette.textPrimary))
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 8)
-            .background(
-                RoundedRectangle(cornerRadius: metrics.radiusSM, style: .continuous)
-                    .fill(active ? palette.glassSelectionFill : palette.surfaceElevated)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: metrics.radiusSM, style: .continuous)
-                    .strokeBorder(active ? palette.accent : palette.hairline, lineWidth: active ? 1.0 : metrics.hairline)
-            )
         }
-        .buttonStyle(.plain)
-        .disabled(disabled)
-        .opacity(disabled ? 0.45 : 1.0)
+        .defaultScrollAnchor(.center, for: .alignment)
     }
 
-    private func applyAspectRatio(_ preset: AspectRatioPreset) {
-        recipe.aspectRatio = preset
-        guard let target = preset.ratioValue else {
-            if preset == .original {
-                recipe.cropRect = .full
-            }
+    private func geometryButton(
+        _ icon: String,
+        _ label: String,
+        isActive: Bool = false,
+        isDisabled: Bool = false,
+        change: @escaping () -> Void
+    ) -> some View {
+        LuminaGlassIconOrb(systemName: icon, accessibilityLabel: label, isActive: isActive, isDisabled: isDisabled) {
+            change()
             onCommit()
-            return
         }
-
-        let currentAspect = Double(imageAspectRatio)
-        let normW: Double
-        let normH: Double
-        if target > currentAspect {
-            normW = 1.0
-            normH = min(1.0, currentAspect / target)
-        } else {
-            normH = 1.0
-            normW = min(1.0, target / currentAspect)
-        }
-        recipe.cropRect = NormalizedRect(
-            x: (1.0 - normW) * 0.5,
-            y: (1.0 - normH) * 0.5,
-            width: normW,
-            height: normH
-        ).clamped()
-        onCommit()
+        .accessibilityAddTraits(isActive ? .isSelected : [])
     }
 }

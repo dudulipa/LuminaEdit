@@ -18,7 +18,7 @@ public struct EditsLibraryView: View {
         let metrics = theme.metrics
 
         ZStack(alignment: .top) {
-            ScrollView(.vertical, showsIndicators: false) {
+            ScrollView {
                 VStack(alignment: .leading, spacing: metrics.spacingMD) {
                     headerBar
 
@@ -43,13 +43,13 @@ public struct EditsLibraryView: View {
                     }
                 }
                 .padding(.horizontal, metrics.spacingMD)
-                .padding(.top, metrics.spacingSM)
-                .padding(.bottom, metrics.dockHeight + 62)
             }
+            .scrollIndicators(.hidden)
+            .contentMargins(.vertical, metrics.spacingSM, for: .scrollContent)
             .background(palette.canvas.ignoresSafeArea())
 
             if let toastMessage {
-                LuminaTelemetryBadge(toastMessage, emphasized: true)
+                LuminaPhotoBadge(toastMessage)
                     .padding(.top, metrics.spacingSM)
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
@@ -67,9 +67,11 @@ public struct EditsLibraryView: View {
                 Text("Edições")
                     .font(theme.typography.screenTitle)
                     .foregroundStyle(palette.textPrimary)
-                Text("\(repository.projects.count) projetos não destrutivos")
+                    .accessibilityAddTraits(.isHeader)
+                Text(repository.projects.count == 1 ? "1 edição" : "\(repository.projects.count) edições")
                     .font(theme.typography.telemetrySmall)
-                    .foregroundStyle(palette.textTertiary)
+                    .monospacedDigit()
+                    .foregroundStyle(palette.textSecondary)
             }
             Spacer()
         }
@@ -82,9 +84,9 @@ public struct EditsLibraryView: View {
         return HStack(spacing: metrics.spacingSM) {
             Image(systemName: "doc.on.clipboard")
                 .font(theme.typography.label)
-                .foregroundStyle(palette.accent)
+                .foregroundStyle(palette.textSecondary)
 
-            Text("Receita copiada — use ••• em outro projeto para colar.")
+            Text("Ajustes copiados. Cole pelo menu ••• de outra edição.")
                 .font(theme.typography.caption)
                 .foregroundStyle(palette.textPrimary)
                 .lineLimit(2)
@@ -96,15 +98,11 @@ public struct EditsLibraryView: View {
                 repository.copiedRecipe = nil
             }
             .font(theme.typography.captionEmphasized)
-            .foregroundStyle(palette.accent)
+            .foregroundStyle(palette.textPrimary)
         }
         .padding(.horizontal, metrics.spacingSM)
         .padding(.vertical, metrics.spacingXS + 2)
-        .background(palette.surfaceElevated, in: RoundedRectangle(cornerRadius: metrics.radiusSM, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: metrics.radiusSM, style: .continuous)
-                .strokeBorder(palette.hairlineStrong, lineWidth: metrics.hairline)
-        )
+        .luminaGlassCard(cornerRadius: metrics.radiusMD)
     }
 
     private func projectCard(_ project: ProjectDocument) -> some View {
@@ -116,40 +114,27 @@ public struct EditsLibraryView: View {
                 Haptics.lightTap()
                 onOpenProject(project)
             } label: {
-                Color.clear
-                    .frame(height: 186)
-                    .frame(maxWidth: .infinity)
-                    .background {
+                palette.surfaceElevated
+                    .frame(height: metrics.projectCardHeight)
+                    .overlay {
                         if let img = thumbnails[project.id] {
                             Image(uiImage: img)
                                 .resizable()
-                                .aspectRatio(contentMode: .fill)
-                        } else {
-                            palette.surfaceElevated
+                                .scaledToFill()
+                                .transition(.opacity)
                         }
-                    }
-                    .clipped()
-                    .overlay(alignment: .topLeading) {
-                        HStack {
-                            if let firstTag = project.recipe.summaryTags.first {
-                                LuminaTelemetryBadge(firstTag, overPhoto: true)
-                            }
-                            Spacer()
-                            if project.isFavorite {
-                                Image(systemName: "heart.fill")
-                                    .font(theme.typography.badgeMicro)
-                                    .foregroundStyle(palette.accent)
-                                    .padding(6)
-                                    .background(palette.photoScrimBottom.opacity(0.65), in: Circle())
-                            }
-                        }
-                        .padding(8)
                     }
                     .clipShape(RoundedRectangle(cornerRadius: metrics.radiusMD, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: metrics.radiusMD, style: .continuous)
-                            .strokeBorder(palette.hairline, lineWidth: metrics.hairline)
-                    )
+                    .overlay(alignment: .bottomLeading) {
+                        if project.isFavorite {
+                            Image(systemName: "heart.fill")
+                                .font(theme.typography.iconSmall)
+                                .foregroundStyle(palette.textOnPhoto)
+                                .shadow(color: palette.shadowSoft, radius: 3)
+                                .padding(metrics.spacingSM)
+                                .accessibilityLabel("Favorita")
+                        }
+                    }
             }
             .buttonStyle(.plain)
 
@@ -160,9 +145,10 @@ public struct EditsLibraryView: View {
                         .foregroundStyle(palette.textPrimary)
                         .lineLimit(1)
 
-                    Text(project.recipe.summaryTags.isEmpty ? "Original · \(project.resolutionLabel)" : project.recipe.summaryTags.prefix(2).joined(separator: " · "))
-                        .font(theme.typography.telemetrySmall)
-                        .foregroundStyle(palette.textTertiary)
+                    Text(project.recipe.summaryTags.first ?? "Original")
+                        .font(theme.typography.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(palette.textSecondary)
                         .lineLimit(1)
                 }
 
@@ -197,8 +183,9 @@ public struct EditsLibraryView: View {
                     Image(systemName: "ellipsis")
                         .font(theme.typography.label)
                         .foregroundStyle(palette.textSecondary)
-                        .frame(width: 30, height: 30)
-                        .background(palette.surfaceElevated, in: Circle())
+                        .frame(width: metrics.touchTarget, height: metrics.touchTarget, alignment: .topTrailing)
+                        .padding(.top, 2)
+                        .contentShape(Rectangle())
                 }
                 .accessibilityLabel("Opções do projeto \(project.title)")
             }
@@ -207,27 +194,14 @@ public struct EditsLibraryView: View {
     }
 
     private var emptyArchiveState: some View {
-        let palette = theme.palette
-        let metrics = theme.metrics
-
-        return VStack(spacing: metrics.spacingMD) {
-            Image(systemName: "film.stack")
-                .font(theme.typography.emptyStateIcon)
-                .foregroundStyle(palette.accent)
-            Text("Seu arquivo de laboratório está vazio")
-                .font(theme.typography.sectionTitle)
-                .foregroundStyle(palette.textPrimary)
-                .multilineTextAlignment(.center)
-            Text("Cada foto editada no LuminaEdit gera uma receita não destrutiva salva aqui para revisitar a qualquer hora.")
-                .font(theme.typography.body)
-                .foregroundStyle(palette.textSecondary)
-                .multilineTextAlignment(.center)
-            LuminaGlassPillButton("Explorar Galeria", systemName: "photo.on.rectangle", prominent: true) {
-                onSwitchToDevice()
-            }
+        ContentUnavailableView {
+            Label("Nenhuma edição ainda", systemImage: "square.stack")
+        } description: {
+            Text("Cada foto editada fica salva aqui para você retomar quando quiser. O original nunca muda.")
+        } actions: {
+            LuminaGlassPillButton("Abrir Galeria", systemName: "photo.on.rectangle", prominent: true, action: onSwitchToDevice)
         }
-        .padding(.vertical, metrics.spacingXL)
-        .frame(maxWidth: .infinity)
+        .containerRelativeFrame(.vertical, alignment: .center) { height, _ in height * 0.7 }
     }
 
     private func showToast(_ text: String) {
@@ -248,13 +222,8 @@ public struct EditsLibraryView: View {
     private func renderProjectThumbnails() async {
         var next: [UUID: UIImage] = [:]
         for project in repository.projects {
-            let key = "project_\(project.id)_\(project.recipe.hashValue)_420"
-            if let cached = ImagePipeline.shared.cachedPreview(forKey: key) {
-                next[project.id] = cached
-            } else if let ci = await photoService.loadPreviewCIImage(for: project.source, maxDimension: 420),
-                      let img = await ImagePipeline.shared.renderUIImageAsync(source: ci, recipe: project.recipe, maxDimension: 420, cacheKey: key) {
-                next[project.id] = img
-            }
+            guard !Task.isCancelled else { return }
+            next[project.id] = await photoService.projectPreview(project, maxDimension: 640)
         }
         thumbnails = next
     }

@@ -53,38 +53,30 @@ public struct LuminaPalette: Sendable {
     public let canvasViewport: Color
     public let surface: Color
     public let surfaceElevated: Color
-    public let surfaceSubtle: Color
 
     public let textPrimary: Color
     public let textSecondary: Color
     public let textTertiary: Color
-    public let textOnAccent: Color
     public let textOnPhoto: Color
     public let textOnPhotoSecondary: Color
 
     /// Studio accent for active CTAs, indicators, and rulers.
     public let accent: Color
-    public let accentSoft: Color
     /// Authentic iOS 27 yellow-gold `OK` / confirm capsule fill & high-contrast ink.
     public let confirmPillFill: Color
     public let confirmPillText: Color
-    public let confirmPillDisabledFill: Color
 
     /// Crisp translucent selection highlight inside native Liquid Glass capsules.
     public let glassSelectionFill: Color
     public let segmentedSelectedFill: Color
-    public let familyBadgeFill: Color
-    public let personalizePillFill: Color
 
-    /// Elevated high-contrast circular surface for active Texture / Grain buttons.
+    /// High-contrast circular surface for active Texture / Grain buttons.
     public let activeOrbSurface: Color
     public let activeOrbIcon: Color
-    public let inactiveOrbSurface: Color
 
     /// Ruler & intensity tick indicators.
     public let rulerTickActive: Color
     public let rulerTickInactive: Color
-    public let rulerNeedle: Color
 
     /// 2D Dot Matrix Pad optical chrome tokens.
     public let padVignette: Color
@@ -106,10 +98,7 @@ public struct LuminaPalette: Sendable {
     public let destructive: Color
     public let positive: Color
 
-    public let photoScrimTop: Color
     public let photoScrimBottom: Color
-    public let glassFallbackTint: Color
-    public let overlayStroke: Color
     public let cropMask: Color
     public let shadowSoft: Color
 
@@ -123,28 +112,20 @@ public struct LuminaPalette: Sendable {
                 canvasViewport: Color(red: 0.976, green: 0.976, blue: 0.980),
                 surface: Color(red: 1.0, green: 1.0, blue: 1.0),
                 surfaceElevated: Color(red: 0.945, green: 0.945, blue: 0.953),
-                surfaceSubtle: Color(red: 0.895, green: 0.895, blue: 0.908),
                 textPrimary: Color(red: 0.080, green: 0.080, blue: 0.090),
-                textSecondary: Color(red: 0.420, green: 0.425, blue: 0.445),
-                textTertiary: Color(red: 0.620, green: 0.625, blue: 0.648),
-                textOnAccent: Color(red: 0.080, green: 0.075, blue: 0.060),
+                textSecondary: Color(red: 0.360, green: 0.365, blue: 0.385),
+                textTertiary: Color(red: 0.420, green: 0.425, blue: 0.445),
                 textOnPhoto: Color(red: 0.990, green: 0.990, blue: 0.995),
                 textOnPhotoSecondary: Color.white.opacity(0.78),
-                accent: Color(red: 0.890, green: 0.650, blue: 0.090),
-                accentSoft: Color(red: 0.890, green: 0.650, blue: 0.090).opacity(0.14),
+                accent: Color(red: 0.760, green: 0.500, blue: 0.000),
                 confirmPillFill: Color(red: 0.985, green: 0.825, blue: 0.140),
                 confirmPillText: Color(red: 0.085, green: 0.085, blue: 0.095),
-                confirmPillDisabledFill: Color.black.opacity(0.06),
                 glassSelectionFill: Color.black.opacity(0.08),
                 segmentedSelectedFill: Color.white,
-                familyBadgeFill: Color.black.opacity(0.045),
-                personalizePillFill: Color.black.opacity(0.20),
                 activeOrbSurface: Color.white,
                 activeOrbIcon: Color(red: 0.080, green: 0.080, blue: 0.090),
-                inactiveOrbSurface: Color.black.opacity(0.055),
                 rulerTickActive: Color(red: 0.935, green: 0.720, blue: 0.080),
                 rulerTickInactive: Color.black.opacity(0.20),
-                rulerNeedle: Color(red: 0.935, green: 0.720, blue: 0.080),
                 padVignette: Color.black.opacity(0.20),
                 padBorderTop: Color.white.opacity(0.55),
                 padBorderBottom: Color.white.opacity(0.16),
@@ -160,10 +141,7 @@ public struct LuminaPalette: Sendable {
                 hairlineStrong: Color.black.opacity(0.16),
                 destructive: Color(red: 0.835, green: 0.235, blue: 0.215),
                 positive: Color(red: 0.175, green: 0.640, blue: 0.360),
-                photoScrimTop: Color.black.opacity(0.28),
                 photoScrimBottom: Color.black.opacity(0.72),
-                glassFallbackTint: Color.white.opacity(0.78),
-                overlayStroke: Color.white.opacity(0.45),
                 cropMask: Color.black.opacity(0.54),
                 shadowSoft: Color.black.opacity(0.16)
             )
@@ -176,28 +154,20 @@ public struct LuminaPalette: Sendable {
                 canvasViewport: Color(red: 0.068, green: 0.069, blue: 0.076),
                 surface: Color(red: 0.145, green: 0.147, blue: 0.158),
                 surfaceElevated: Color(red: 0.195, green: 0.198, blue: 0.212),
-                surfaceSubtle: Color(red: 0.245, green: 0.248, blue: 0.265),
                 textPrimary: Color(red: 0.975, green: 0.975, blue: 0.985),
-                textSecondary: Color.white.opacity(0.64),
-                textTertiary: Color.white.opacity(0.42),
-                textOnAccent: Color(red: 0.060, green: 0.055, blue: 0.045),
+                textSecondary: Color.white.opacity(0.70),
+                textTertiary: Color.white.opacity(0.54),
                 textOnPhoto: Color(red: 0.985, green: 0.985, blue: 0.992),
                 textOnPhotoSecondary: Color.white.opacity(0.76),
                 accent: Color(red: 0.965, green: 0.765, blue: 0.240),
-                accentSoft: Color(red: 0.965, green: 0.765, blue: 0.240).opacity(0.16),
                 confirmPillFill: Color(red: 0.975, green: 0.805, blue: 0.200),
                 confirmPillText: Color(red: 0.060, green: 0.055, blue: 0.045),
-                confirmPillDisabledFill: Color.white.opacity(0.10),
                 glassSelectionFill: Color.white.opacity(0.16),
                 segmentedSelectedFill: Color.white.opacity(0.18),
-                familyBadgeFill: Color.white.opacity(0.10),
-                personalizePillFill: Color.white.opacity(0.16),
                 activeOrbSurface: Color(red: 0.960, green: 0.960, blue: 0.970),
                 activeOrbIcon: Color(red: 0.075, green: 0.075, blue: 0.085),
-                inactiveOrbSurface: Color.white.opacity(0.09),
                 rulerTickActive: Color(red: 0.965, green: 0.765, blue: 0.240),
                 rulerTickInactive: Color.white.opacity(0.24),
-                rulerNeedle: Color(red: 0.975, green: 0.800, blue: 0.260),
                 padVignette: Color.black.opacity(0.24),
                 padBorderTop: Color.white.opacity(0.45),
                 padBorderBottom: Color.white.opacity(0.12),
@@ -213,10 +183,7 @@ public struct LuminaPalette: Sendable {
                 hairlineStrong: Color.white.opacity(0.18),
                 destructive: Color(red: 0.945, green: 0.355, blue: 0.330),
                 positive: Color(red: 0.235, green: 0.760, blue: 0.445),
-                photoScrimTop: Color.black.opacity(0.36),
                 photoScrimBottom: Color.black.opacity(0.78),
-                glassFallbackTint: Color(red: 0.15, green: 0.15, blue: 0.17).opacity(0.76),
-                overlayStroke: Color.white.opacity(0.45),
                 cropMask: Color.black.opacity(0.60),
                 shadowSoft: Color.black.opacity(0.34)
             )
@@ -229,28 +196,20 @@ public struct LuminaPalette: Sendable {
                 canvasViewport: Color(red: 0.000, green: 0.000, blue: 0.000),
                 surface: Color(red: 0.070, green: 0.071, blue: 0.078),
                 surfaceElevated: Color(red: 0.115, green: 0.117, blue: 0.128),
-                surfaceSubtle: Color(red: 0.175, green: 0.178, blue: 0.192),
                 textPrimary: Color(red: 0.985, green: 0.985, blue: 0.992),
-                textSecondary: Color.white.opacity(0.64),
-                textTertiary: Color.white.opacity(0.40),
-                textOnAccent: Color(red: 0.045, green: 0.040, blue: 0.032),
+                textSecondary: Color.white.opacity(0.70),
+                textTertiary: Color.white.opacity(0.54),
                 textOnPhoto: Color(red: 0.990, green: 0.990, blue: 0.996),
                 textOnPhotoSecondary: Color.white.opacity(0.75),
                 accent: Color(red: 0.975, green: 0.780, blue: 0.255),
-                accentSoft: Color(red: 0.975, green: 0.780, blue: 0.255).opacity(0.18),
                 confirmPillFill: Color(red: 0.980, green: 0.815, blue: 0.210),
                 confirmPillText: Color(red: 0.045, green: 0.040, blue: 0.032),
-                confirmPillDisabledFill: Color.white.opacity(0.10),
                 glassSelectionFill: Color.white.opacity(0.17),
                 segmentedSelectedFill: Color.white.opacity(0.18),
-                familyBadgeFill: Color.white.opacity(0.10),
-                personalizePillFill: Color.white.opacity(0.15),
                 activeOrbSurface: Color(red: 0.975, green: 0.975, blue: 0.985),
                 activeOrbIcon: Color(red: 0.055, green: 0.055, blue: 0.065),
-                inactiveOrbSurface: Color.white.opacity(0.08),
                 rulerTickActive: Color(red: 0.975, green: 0.780, blue: 0.255),
                 rulerTickInactive: Color.white.opacity(0.24),
-                rulerNeedle: Color(red: 0.980, green: 0.815, blue: 0.270),
                 padVignette: Color.black.opacity(0.28),
                 padBorderTop: Color.white.opacity(0.42),
                 padBorderBottom: Color.white.opacity(0.12),
@@ -266,10 +225,7 @@ public struct LuminaPalette: Sendable {
                 hairlineStrong: Color.white.opacity(0.20),
                 destructive: Color(red: 0.960, green: 0.375, blue: 0.345),
                 positive: Color(red: 0.255, green: 0.790, blue: 0.465),
-                photoScrimTop: Color.black.opacity(0.42),
                 photoScrimBottom: Color.black.opacity(0.84),
-                glassFallbackTint: Color(red: 0.08, green: 0.08, blue: 0.09).opacity(0.82),
-                overlayStroke: Color.white.opacity(0.48),
                 cropMask: Color.black.opacity(0.68),
                 shadowSoft: Color.black.opacity(0.44)
             )
@@ -289,12 +245,10 @@ public struct LuminaTypography: Sendable {
     public let label = Font.system(.footnote, design: .default, weight: .semibold)
     public let caption = Font.system(.caption, design: .default, weight: .regular)
     public let captionEmphasized = Font.system(.caption, design: .default, weight: .semibold)
-    public let micro = Font.system(.caption2, design: .default, weight: .medium)
 
     /// SF Pro tabular readouts (use with `.monospacedDigit()`).
     public let telemetry = Font.system(.footnote, design: .default, weight: .medium)
     public let telemetrySmall = Font.system(.caption2, design: .default, weight: .semibold)
-    public let telemetryLarge = Font.system(.callout, design: .default, weight: .semibold)
 
     /// Photographic Styles 3 exact typography tokens.
     public let editorHeaderTitle = Font.system(size: 13.0, weight: .semibold, design: .default)
@@ -303,12 +257,11 @@ public struct LuminaTypography: Sendable {
     public let stylePill = Font.system(size: 11.5, weight: .semibold, design: .default)
     public let liveReadoutLabel = Font.system(size: 11.5, weight: .medium, design: .default)
     public let liveReadoutValue = Font.system(size: 12.5, weight: .semibold, design: .default)
-    public let textureButtonLabel = Font.system(size: 9.2, weight: .medium, design: .default)
-    public let textureButtonLabelActive = Font.system(size: 9.2, weight: .bold, design: .default)
-    public let padAxis = Font.system(size: 9.0, weight: .semibold, design: .default)
+    /// Labels under round controls (TEXTURA, AJUSTAR).
+    public let orbLabel = Font.system(size: 10.5, weight: .medium, design: .default)
+    public let dialReadout = Font.system(size: 20.0, weight: .medium, design: .default)
     public let badgeMicro = Font.system(size: 10.0, weight: .semibold, design: .default)
     public let rulerReadout = Font.system(size: 32.0, weight: .regular, design: .default)
-    public let emptyStateIcon = Font.system(size: 36.0, weight: .light)
 
     public let iconSmall = Font.system(size: 12.0, weight: .semibold)
     public let iconMedium = Font.system(size: 14.5, weight: .semibold)
@@ -326,16 +279,12 @@ public struct LuminaMetrics: Sendable {
     public let spacingLG: CGFloat = 22
     public let spacingXL: CGFloat = 30
 
-    public let radiusXS: CGFloat = 8
     public let radiusSM: CGFloat = 12
     public let radiusMD: CGFloat = 18
-    public let radiusLG: CGFloat = 24
     public let radiusXL: CGFloat = 30
-    public let radiusPill: CGFloat = 999
 
     public let hairline: CGFloat = 0.5
     public let touchTarget: CGFloat = 44
-    public let dockHeight: CGFloat = 56
     public let gridGap: CGFloat = 2
 
     /// Photographic Styles 3 exact calibrated dimensions (matching iPhone 18 Pro / iOS 27).
@@ -346,7 +295,7 @@ public struct LuminaMetrics: Sendable {
     public let styleDividerWidth: CGFloat = 2
     public let styleDividerHeight: CGFloat = 36
 
-    public let padSize: CGFloat = 176
+    public let padSize: CGFloat = 168
     public let padRadius: CGFloat = 28
     public let padPuckIdle: CGFloat = 10
     public let padPuckDragging: CGFloat = 36
@@ -355,8 +304,19 @@ public struct LuminaMetrics: Sendable {
     public let textureDividerWidth: CGFloat = 1
     public let textureDividerHeight: CGFloat = 38
 
-    public let editorHeaderHeight: CGFloat = 108
-    public let editorStylesWorkspaceHeight: CGFloat = 276
+    public let editorHeaderHeight: CGFloat = 86
+    public let editorWorkspaceHeight: CGFloat = 264
+    public let editorControlSize: CGFloat = 38
+    public let segmentHeight: CGFloat = 30
+    public let rulerHeight: CGFloat = 36
+
+    public let homeHeroHeight: CGFloat = 372
+    public let homeStyleCardSize = CGSize(width: 112, height: 140)
+    public let projectCardHeight: CGFloat = 200
+
+    /// Tracking of every uppercase label.
+    public let labelTracking: CGFloat = 0.8
+    public let disabledOpacity: Double = 0.35
 
     public init() {}
 }

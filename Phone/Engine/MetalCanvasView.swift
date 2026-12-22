@@ -4,7 +4,7 @@ import CoreImage
 import LuminaEditShared
 
 /// 60/120fps GPU viewport backed by `MTKView` with Adaptive HDR / EDR (`rgba16Float` when supported),
-/// pinch-to-zoom, pan, double-tap fit, hold-to-compare, and live RGB histogram updates.
+/// pinch-to-zoom, pan, double-tap fit and hold-to-compare. `sourceImage` must already be a viewport-sized bitmap.
 public struct MetalCanvasView: UIViewRepresentable {
     public let sourceImage: CIImage
     public let semanticMasks: SemanticMaskSet?
@@ -12,8 +12,9 @@ public struct MetalCanvasView: UIViewRepresentable {
     public let applyGeometry: Bool
     public let enableHDR: Bool
     public let backgroundColor: UIColor
+    /// Off while cropping: the crop frame is drawn over the fitted photo, so a zoomed photo would not match it.
+    public let allowsZoom: Bool
     @Binding public var isComparingOriginal: Bool
-    public let onRenderedImageUpdated: ((CIImage) -> Void)?
 
     public init(
         sourceImage: CIImage,
@@ -22,8 +23,8 @@ public struct MetalCanvasView: UIViewRepresentable {
         applyGeometry: Bool = true,
         enableHDR: Bool = false,
         backgroundColor: UIColor,
-        isComparingOriginal: Binding<Bool>,
-        onRenderedImageUpdated: ((CIImage) -> Void)? = nil
+        allowsZoom: Bool = true,
+        isComparingOriginal: Binding<Bool>
     ) {
         self.sourceImage = sourceImage
         self.semanticMasks = semanticMasks
@@ -31,8 +32,8 @@ public struct MetalCanvasView: UIViewRepresentable {
         self.applyGeometry = applyGeometry
         self.enableHDR = enableHDR
         self.backgroundColor = backgroundColor
+        self.allowsZoom = allowsZoom
         self._isComparingOriginal = isComparingOriginal
-        self.onRenderedImageUpdated = onRenderedImageUpdated
     }
 
     public func makeCoordinator() -> Coordinator {
@@ -127,10 +128,8 @@ public struct MetalCanvasView: UIViewRepresentable {
         var parent: MetalCanvasView
         weak var mtkView: MTKView?
 
-        private var cachedProxy: CIImage?
-        private var cachedProxyMasks: SemanticMaskSet?
-        private var lastSourceExtent: CGRect = .zero
-        private var lastMaskLevel: SemanticMaskLevel = .none
+        private var lastSource: CIImage?
+        private var lastSkinMask: CIImage?
         private var currentImage: CIImage?
 
         private var zoomScale: CGFloat = 1.0
@@ -147,41 +146,18 @@ public struct MetalCanvasView: UIViewRepresentable {
         }
 
         func update(from view: MetalCanvasView) {
-            let sourceChanged = cachedProxy == nil || lastSourceExtent != view.sourceImage.extent
-            let incomingMaskLevel = view.semanticMasks?.level ?? .none
-            let masksChanged = incomingMaskLevel != lastMaskLevel || (cachedProxyMasks == nil && view.semanticMasks != nil)
-
-            if sourceChanged {
-                let pipeline = ImagePipeline.shared
-                cachedProxy = pipeline.materialize(pipeline.makePreviewProxy(from: view.sourceImage, maxLongEdge: 1500))
-                lastSourceExtent = view.sourceImage.extent
+            if !view.allowsZoom {
+                zoomScale = 1.0
+                panOffset = .zero
             }
-
-            if sourceChanged || masksChanged {
-                if let masks = view.semanticMasks, let proxy = cachedProxy {
-                    let proxyExtent = proxy.extent
-                    let sx = proxyExtent.width / max(view.sourceImage.extent.width, 1)
-                    let sy = proxyExtent.height / max(view.sourceImage.extent.height, 1)
-                    let scaleT = CGAffineTransform(scaleX: sx, y: sy)
-                    cachedProxyMasks = SemanticMaskSet(
-                        skinMask: masks.skinMask?.transformed(by: scaleT).cropped(to: proxyExtent),
-                        personMask: masks.personMask?.transformed(by: scaleT).cropped(to: proxyExtent),
-                        backgroundMask: masks.backgroundMask?.transformed(by: scaleT).cropped(to: proxyExtent),
-                        level: masks.level
-                    )
-                } else {
-                    cachedProxyMasks = nil
-                }
-                lastMaskLevel = incomingMaskLevel
-            }
-
-            let needsRecompute = sourceChanged
-                || masksChanged
+            // Compare identity, not size: two photos with the same dimensions are still different photos
+            let needsRecompute = lastSource !== view.sourceImage
+                || lastSkinMask !== view.semanticMasks?.skinMask
                 || lastRecipe != view.recipe
                 || lastApplyGeometry != view.applyGeometry
                 || lastComparing != view.isComparingOriginal
 
-            if needsRecompute, let proxy = cachedProxy {
+            if needsRecompute {
                 if view.isComparingOriginal {
                     var originalRecipe = EditRecipe.neutral
                     if view.applyGeometry {
@@ -192,7 +168,7 @@ public struct MetalCanvasView: UIViewRepresentable {
                         originalRecipe.cropRect = view.recipe.cropRect
                     }
                     currentImage = ImagePipeline.shared.renderCIImage(
-                        source: proxy,
+                        source: view.sourceImage,
                         recipe: originalRecipe,
                         masks: nil,
                         applyGeometry: view.applyGeometry,
@@ -200,25 +176,20 @@ public struct MetalCanvasView: UIViewRepresentable {
                     )
                 } else {
                     currentImage = ImagePipeline.shared.renderCIImage(
-                        source: proxy,
+                        source: view.sourceImage,
                         recipe: view.recipe,
-                        masks: cachedProxyMasks,
-                        applyGeometry: view.applyGeometry,
-                        includeMetalPost: true,
-                        seed: 1.0
+                        masks: view.semanticMasks,
+                        applyGeometry: view.applyGeometry
                     )
                 }
 
+                lastSource = view.sourceImage
+                lastSkinMask = view.semanticMasks?.skinMask
                 lastRecipe = view.recipe
                 lastApplyGeometry = view.applyGeometry
                 lastComparing = view.isComparingOriginal
-                if let currentImage {
-                    view.onRenderedImageUpdated?(currentImage)
-                }
-                mtkView?.setNeedsDisplay()
-            } else {
-                mtkView?.setNeedsDisplay()
             }
+            mtkView?.setNeedsDisplay()
         }
 
         // MARK: - Gestures
@@ -232,6 +203,7 @@ public struct MetalCanvasView: UIViewRepresentable {
         }
 
         @objc func handlePinch(_ gesture: UIPinchGestureRecognizer) {
+            guard parent.allowsZoom else { return }
             switch gesture.state {
             case .began:
                 pinchStartScale = zoomScale
@@ -272,6 +244,7 @@ public struct MetalCanvasView: UIViewRepresentable {
         }
 
         @objc func handleDoubleTap(_ gesture: UITapGestureRecognizer) {
+            guard parent.allowsZoom else { return }
             Haptics.lightTap()
             if zoomScale > 1.1 {
                 zoomScale = 1.0

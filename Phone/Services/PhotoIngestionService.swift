@@ -119,7 +119,6 @@ public enum PhotoIngestionService {
         if isRAW, let rawFilter = CIRAWFilter(imageData: data, identifierHint: rawUTIHint(for: fileExtension)) {
             rawFilter.extendedDynamicRangeAmount = 1.0
             rawFilter.isDraftModeEnabled = false
-            rawFilter.baselineExposure = 0.0
             if let output = rawFilter.outputImage {
                 let normalized = normalizeOrigin(output)
                 let gainMap = extractAuxiliaryImage(from: data, option: .auxiliaryHDRGainMap)
@@ -135,7 +134,7 @@ public enum PhotoIngestionService {
                     embeddedTeethMatte: teeth,
                     embeddedGlassesMatte: glasses,
                     capturedStyleInfo: styleInfo,
-                    isHDR: gainMap != nil || normalized.colorSpace?.name == CGColorSpace.extendedLinearDisplayP3,
+                    isHDR: true, // decoded with extendedDynamicRangeAmount 1: treating it as SDR would clip the highlights
                     isRAW: true,
                     sourceMetadata: metadata
                 )

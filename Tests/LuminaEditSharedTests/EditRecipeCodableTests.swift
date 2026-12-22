@@ -172,7 +172,7 @@ final class EditRecipeCodableTests: XCTestCase {
             // 7 PADRÃO
             .standard,
             // 8...16 AMBIENTE
-            .vibrant, .natural, .luminous, .dramatic, .quiet, .cozy, .ethereal, .mutedBW, .starkBW
+            .natural, .vibrant, .luminous, .dramatic, .quiet, .cozy, .ethereal, .mutedBW, .starkBW
         ]
         XCTAssertEqual(PhotographicStyleID.carouselOrder, expectedOrder)
         XCTAssertEqual(PhotographicStyleID.allCases.count, 16)
@@ -182,7 +182,7 @@ final class EditRecipeCodableTests: XCTestCase {
         let expectedNames: [String] = [
             "ROSA FRIO", "NEUTRO", "LUMINOSO", "OURO ROSA", "DOURADO", "ÂMBAR",
             "PADRÃO",
-            "VIBRANTE", "NATURAL", "LUMINOSO", "DRAMÁTICO", "DISCRETO", "ACONCHEGANTE", "ETÉREO", "P&B SUAVE", "P&B INTENSO"
+            "NATURAL", "VIBRANTE", "LUMINOSO", "DRAMÁTICO", "DISCRETO", "ACONCHEGANTE", "ETÉREO", "P&B SUAVE", "P&B INTENSO"
         ]
         XCTAssertEqual(PhotographicStyleID.carouselOrder.map(\.profile.uppercaseLabel), expectedNames)
 
@@ -229,6 +229,19 @@ final class EditRecipeCodableTests: XCTestCase {
         XCTAssertEqual(stark.defaultPaletteIntensity, 50.0, accuracy: 0.01)
         XCTAssertEqual(stark.defaultTextureMode, .film)
         XCTAssertTrue(stark.defaultGrainEnabled)
+
+        // Default texture, intensity and grain of every style, in carousel order
+        let expectedTextures: [(PhotoTextureMode, Double, Bool)] = [
+            (.softSkin, 30, false), (.standard, 0, false), (.softSkin, 25, false), (.glow, 30, false), (.softSkin, 30, false), (.glow, 35, false),
+            (.standard, 0, false),
+            (.standard, 0, false), (.glow, 30, false), (.glow, 40, false), (.film, 50, true), (.film, 45, true), (.film, 40, true), (.film, 35, true),
+            (.glow, 35, false), (.film, 50, true)
+        ]
+        for (style, expected) in zip(PhotographicStyleID.carouselOrder, expectedTextures) {
+            XCTAssertEqual(style.profile.defaultTextureMode, expected.0, "\(style)")
+            XCTAssertEqual(style.profile.defaultTextureIntensity, expected.1, accuracy: 0.01, "\(style)")
+            XCTAssertEqual(style.profile.defaultGrainEnabled, expected.2, "\(style)")
+        }
 
         // All 16 MakerApple IDs 1...16 map uniquely
         let allIDs = Set(PhotographicStyleID.allCases.map(\.profile.makerAppleID))
@@ -345,6 +358,66 @@ final class EditRecipeCodableTests: XCTestCase {
         XCTAssertEqual(parsedAdj?.source, .adjustmentData)
         XCTAssertEqual(parsedAdj?.styleID, .mutedBW)
         XCTAssertEqual(parsedAdj?.diagnosticBadgeText, "Capturada com P&B Suave")
+    }
+
+    /// A damaged or hand-edited file must not trap the Double -> Int64 conversion.
+    func testMakerAppleOutOfRangeNumbersNeverCrash() {
+        for raw in ["1e300", "-1e300", NSNumber(value: 1e300), NSNumber(value: Double.infinity), NSNumber(value: Double.nan)] as [Any] {
+            _ = AppleStyleMetadataParser.parseMakerAppleDictionary(["84": ["_1": raw, "_2": 0, "_3": 50, "_4": 13]])
+        }
+        // UInt64.max stored as a double is 2^64
+        let rounded = AppleStyleMetadataParser.parseMakerAppleDictionary(["84": ["_1": NSNumber(value: 18_446_744_073_709_551_616.0), "_4": 13]])
+        XCTAssertEqual(rounded?.signedToneRaw, -1)
+    }
+
+    /// One damaged project must not hide the others.
+    func testDamagedProjectIsSkippedAndTheOthersSurvive() throws {
+        let json = """
+        {"schemaVersion": 1, "savedAt": "2026-12-19T12:00:00Z", "payload": [
+          {"id": 42, "title": ["wrong type"]},
+          {"id": "1B2C3D4E-5F60-4718-8293-A4B5C6D7E8F9", "title": "Montanha",
+           "source": {"kind": "photoLibrary", "value": "XYZ"}, "recipe": {"schemaVersion": 3, "styleID": "amber"}}
+        ]}
+        """
+        let decoded = try codec.decodeEnvelope([LossyElement<ProjectDocument>].self, from: Data(json.utf8))
+        XCTAssertEqual(decoded.count, 2)
+        XCTAssertEqual(decoded.compactMap(\.value).map(\.title), ["Montanha"])
+    }
+
+    func testCropResizeKeepsOppositeCornerAndLockedRatio() {
+        let start = NormalizedRect(x: 0.2, y: 0.2, width: 0.6, height: 0.6)
+        for left in [true, false] {
+            for top in [true, false] {
+                for ratio: Double? in [nil, 1.0, 0.5, 1.6] {
+                    for (dx, dy) in [(0.1, 0.05), (-0.4, -0.4), (0.9, 0.9)] {
+                        let rect = CropMath.resize(start, movingLeft: left, movingTop: top, dx: dx, dy: dy, ratio: ratio)
+                        let anchorX = left ? rect.x + rect.width : rect.x
+                        let anchorY = top ? rect.y + rect.height : rect.y
+                        XCTAssertEqual(anchorX, left ? 0.8 : 0.2, accuracy: 1e-9)
+                        XCTAssertEqual(anchorY, top ? 0.8 : 0.2, accuracy: 1e-9)
+                        XCTAssertGreaterThanOrEqual(min(rect.x, rect.y), -1e-9)
+                        XCTAssertLessThanOrEqual(max(rect.x + rect.width, rect.y + rect.height), 1 + 1e-9)
+                        if let ratio { XCTAssertEqual(rect.width / rect.height, ratio, accuracy: 1e-9) }
+                    }
+                }
+            }
+        }
+        // 1:1 on a 3:4 photo uses the full width and 3/4 of the height
+        let square = CropMath.centeredRect(for: .square, imageAspect: 0.75)
+        XCTAssertEqual(square.width, 1, accuracy: 1e-9)
+        XCTAssertEqual(square.height, 0.75, accuracy: 1e-9)
+        XCTAssertEqual(CropMath.centeredRect(for: .original, imageAspect: 0.75), .full)
+    }
+
+    /// Skin of every tone scores high; neutral greys, sky and foliage score ~0.
+    func testSkinLikelihoodCoversToneRange() {
+        let skins = [(0.96, 0.84, 0.76), (0.87, 0.67, 0.55), (0.71, 0.49, 0.36), (0.45, 0.29, 0.20), (0.27, 0.17, 0.12)]
+        for skin in skins {
+            XCTAssertGreaterThan(Oklab.skinLikelihood(srgb: skin), 0.5, "\(skin)")
+        }
+        for other in [(0.5, 0.5, 0.5), (1.0, 1.0, 1.0), (0.0, 0.0, 0.0), (0.4, 0.6, 0.9), (0.3, 0.5, 0.2)] {
+            XCTAssertLessThan(Oklab.skinLikelihood(srgb: other), 0.05, "\(other)")
+        }
     }
 
     func testExportExtentValidationAndSafeDownscale() {

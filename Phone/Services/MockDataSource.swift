@@ -27,6 +27,26 @@ public final class MockDataSource: @unchecked Sendable {
         let baseDate = Date(timeIntervalSince1970: 1_765_800_000)
         return [
             MockPhotoAsset(
+                id: "valley_noon",
+                title: "Vale ao Meio-Dia",
+                location: "Serra Verde · 24mm",
+                cameraTelemetry: "24mm · f/1.8 · 1/4000s · ISO 64",
+                isFavorite: true,
+                capturedAt: baseDate.addingTimeInterval(-3600),
+                width: 1200,
+                height: 1500
+            ),
+            MockPhotoAsset(
+                id: "portrait_garden",
+                title: "Retrato no Jardim",
+                location: "Cena sintética · 77mm",
+                cameraTelemetry: "77mm · f/2.8 · 1/500s · ISO 80",
+                isFavorite: false,
+                capturedAt: baseDate.addingTimeInterval(-3600 * 2),
+                width: 1200,
+                height: 1500
+            ),
+            MockPhotoAsset(
                 id: "alpine_dusk",
                 title: "Cordilheira ao Poente",
                 location: "Patagônia · 28mm",
@@ -91,7 +111,33 @@ public final class MockDataSource: @unchecked Sendable {
 
     public func makeSampleProjects() -> [ProjectDocument] {
         let now = Date(timeIntervalSince1970: 1_765_900_000)
+        var valley = EditRecipe.neutral
+        valley.applyStyle(.vibrant)
+        var portrait = EditRecipe.neutral
+        portrait.applyStyle(.gold)
         return [
+            ProjectDocument(
+                id: UUID(uuidString: "B2000001-0000-4000-8000-000000000005") ?? UUID(),
+                title: "Vale ao Meio-Dia",
+                source: .mockAsset(id: "valley_noon"),
+                recipe: valley,
+                pixelWidth: 4032,
+                pixelHeight: 5040,
+                createdAt: now.addingTimeInterval(-600),
+                updatedAt: now.addingTimeInterval(-300),
+                isFavorite: true
+            ),
+            ProjectDocument(
+                id: UUID(uuidString: "B2000001-0000-4000-8000-000000000006") ?? UUID(),
+                title: "Retrato no Jardim",
+                source: .mockAsset(id: "portrait_garden"),
+                recipe: portrait,
+                pixelWidth: 4032,
+                pixelHeight: 5040,
+                createdAt: now.addingTimeInterval(-900),
+                updatedAt: now.addingTimeInterval(-700),
+                isFavorite: false
+            ),
             ProjectDocument(
                 id: UUID(uuidString: "B2000001-0000-4000-8000-000000000001") ?? UUID(),
                 title: "Cordilheira ao Poente",
@@ -274,6 +320,10 @@ public final class MockDataSource: @unchecked Sendable {
                 drawBotanicalMist(in: cg, size: size)
             case "monolith_shadow":
                 drawMonolithShadow(in: cg, size: size)
+            case "valley_noon":
+                drawValleyNoon(in: cg, size: size)
+            case "portrait_garden":
+                drawPortraitGarden(in: cg, size: size)
             default:
                 drawAlpineDusk(in: cg, size: size)
             }
@@ -288,13 +338,13 @@ public final class MockDataSource: @unchecked Sendable {
 
     // MARK: - Procedural Photographic Compositions
 
-    private func drawGradient(_ cg: CGContext, colors: [UIColor], locations: [CGFloat], start: CGPoint, end: CGPoint) {
+    func drawGradient(_ cg: CGContext, colors: [UIColor], locations: [CGFloat], start: CGPoint, end: CGPoint) {
         let cfColors = colors.map(\.cgColor) as CFArray
         guard let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: cfColors, locations: locations) else { return }
         cg.drawLinearGradient(gradient, start: start, end: end, options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
     }
 
-    private func drawRadialGlow(_ cg: CGContext, center: CGPoint, radius: CGFloat, inner: UIColor, outer: UIColor) {
+    func drawRadialGlow(_ cg: CGContext, center: CGPoint, radius: CGFloat, inner: UIColor, outer: UIColor) {
         let cfColors = [inner.cgColor, outer.cgColor] as CFArray
         guard let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: cfColors, locations: [0.0, 1.0]) else { return }
         cg.drawRadialGradient(gradient, startCenter: center, startRadius: 0, endCenter: center, endRadius: radius, options: [.drawsAfterEndLocation])

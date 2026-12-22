@@ -26,7 +26,9 @@ public enum StyleCustomizeSection: String, CaseIterable, Identifiable, Sendable 
 public struct StylesPad2DView: View {
     @Environment(ThemeManager.self) private var theme
 
+    /// Viewport-sized source and masks shared with the photo above, so thumbnails match it exactly.
     let sourceImage: CIImage?
+    let semanticMasks: SemanticMaskSet?
     let sourceCacheKey: String
     @Binding var recipe: EditRecipe
     @Binding var isCustomizingPad: Bool
@@ -44,6 +46,7 @@ public struct StylesPad2DView: View {
     // 2D Dot Matrix Pad drag states
     @State private var isDraggingPad = false
     @State private var hitOriginDetent = false
+    @State private var lastPadTap: Date?
 
     // Palette scrubbing ruler states
     @State private var isScrubbingPalette = false
@@ -55,12 +58,11 @@ public struct StylesPad2DView: View {
     @State private var textureDragStartValue: Double?
     @State private var lastTextureStep: Int?
 
-    @Namespace private var customizeTabNS
-
     private let carouselStyles = PhotographicStyleID.carouselOrder
 
     public init(
         sourceImage: CIImage?,
+        semanticMasks: SemanticMaskSet?,
         sourceCacheKey: String,
         recipe: Binding<EditRecipe>,
         isCustomizingPad: Binding<Bool>,
@@ -70,6 +72,7 @@ public struct StylesPad2DView: View {
         onCommit: @escaping () -> Void
     ) {
         self.sourceImage = sourceImage
+        self.semanticMasks = semanticMasks
         self.sourceCacheKey = sourceCacheKey
         self._recipe = recipe
         self._isCustomizingPad = isCustomizingPad
@@ -108,7 +111,11 @@ public struct StylesPad2DView: View {
             }
         }
         .animation(.spring(response: 0.32, dampingFraction: 0.82), value: isCustomizingPad)
-        .task(id: "\(thumbnailBaseKey)_\(sourceImage != nil)") {
+        .onChange(of: customizeSection) {
+            isScrubbingPalette = false
+            isScrubbingTexture = false
+        }
+        .task(id: "\(thumbnailBaseKey)_\(sourceImage != nil)_\(semanticMasks != nil)") {
             await loadLiveThumbnails()
         }
     }
@@ -124,17 +131,17 @@ public struct StylesPad2DView: View {
             VStack(spacing: 6) {
                 Text(recipe.combinedDisplayTitle)
                     .font(theme.typography.styleCombinedTitle)
-                    .tracking(0.9)
-                    .foregroundStyle(palette.textSecondary)
+                    .tracking(metrics.labelTracking)
+                    .foregroundStyle(palette.textPrimary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
                     .contentTransition(.numericText())
 
                 Circle()
-                    .fill(palette.textPrimary)
+                    .fill(palette.accent)
                     .frame(width: metrics.styleDotSize, height: metrics.styleDotSize)
             }
-            .padding(.bottom, 10)
+            .padding(.bottom, 8)
 
             // Magnetically centered horizontal thumbnail strip with edge fade mask
             GeometryReader { geo in
@@ -199,7 +206,7 @@ public struct StylesPad2DView: View {
                 }
             }
             .frame(height: metrics.styleThumbHeight + 10)
-            .padding(.bottom, 14)
+            .padding(.bottom, 10)
 
             // Centered `PERSONALIZAR` capsule
             Button {
@@ -210,12 +217,12 @@ public struct StylesPad2DView: View {
             } label: {
                 Text("PERSONALIZAR")
                     .font(theme.typography.stylePill)
-                    .tracking(0.8)
-                    .foregroundStyle(palette.mode == .light ? palette.textOnPhoto : palette.textPrimary)
+                    .tracking(metrics.labelTracking)
+                    .foregroundStyle(palette.textPrimary)
                     .padding(.horizontal, 18)
-                    .frame(height: 30)
-                    .background(Capsule().fill(palette.personalizePillFill))
+                    .frame(height: 34)
                     .contentShape(Capsule())
+                    .luminaGlassCapsule(interactive: true)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Personalizar estilo fotográfico")
@@ -304,10 +311,15 @@ public struct StylesPad2DView: View {
         let metrics = theme.metrics
         let showLivePadReadout = (customizeSection == .palette && isDraggingPad)
 
-        return VStack(spacing: 14) {
-            // Top 34pt slot: `PALETA | TEXTURA` segmented glass capsule <-> live `TOM  COR  PALETA` readout during Pad drag
+        return VStack(spacing: metrics.spacingSM) {
+            // Top slot: `PALETA | TEXTURA` segmented glass capsule <-> live `TOM  COR  PALETA` readout during Pad drag
             ZStack {
-                paletteTextureSegmentedControl
+                LuminaSegmentedControl(
+                    items: StyleCustomizeSection.allCases,
+                    selection: $customizeSection,
+                    title: \.uppercaseTitle
+                )
+                .frame(width: 208)
                     .opacity(showLivePadReadout ? 0.0 : 1.0)
                     .scaleEffect(showLivePadReadout ? 0.96 : 1.0)
                     .allowsHitTesting(!showLivePadReadout)
@@ -317,7 +329,7 @@ public struct StylesPad2DView: View {
                         .transition(.opacity.combined(with: .scale(scale: 0.96)))
                 }
             }
-            .frame(height: 34)
+            .frame(height: metrics.segmentHeight + 6)
             .animation(.spring(response: 0.28, dampingFraction: 0.82), value: showLivePadReadout)
 
             // Fixed-height content stage so toggling PALETA <-> TEXTURA or opening a ruler NEVER shifts the photo
@@ -330,46 +342,9 @@ public struct StylesPad2DView: View {
                         .transition(.opacity.combined(with: .scale(scale: 0.98)))
                 }
             }
-            .frame(height: metrics.padSize + 44)
+            .frame(height: metrics.padSize + 40)
             .animation(.spring(response: 0.30, dampingFraction: 0.84), value: customizeSection)
         }
-    }
-
-    private var paletteTextureSegmentedControl: some View {
-        let palette = theme.palette
-
-        return HStack(spacing: 2) {
-            ForEach(StyleCustomizeSection.allCases) { section in
-                let isSelected = (customizeSection == section)
-                Button {
-                    guard customizeSection != section else { return }
-                    Haptics.selection()
-                    withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
-                        isScrubbingPalette = false
-                        isScrubbingTexture = false
-                        customizeSection = section
-                    }
-                } label: {
-                    Text(section.uppercaseTitle)
-                        .font(theme.typography.stylePill)
-                        .tracking(0.8)
-                        .foregroundStyle(isSelected ? palette.textPrimary : palette.textSecondary)
-                        .frame(width: 92, height: 28)
-                        .background {
-                            if isSelected {
-                                Capsule()
-                                    .fill(palette.segmentedSelectedFill)
-                                    .shadow(color: palette.shadowSoft.opacity(0.35), radius: 3, y: 1)
-                                    .matchedGeometryEffect(id: "styleCustomizeTab", in: customizeTabNS)
-                            }
-                        }
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(3)
-        .luminaGlassCapsule(interactive: true)
     }
 
     /// Exact iOS 27 live numeric readout displayed in the `PALETA | TEXTURA` slot during 2D Pad drag:
@@ -396,7 +371,7 @@ public struct StylesPad2DView: View {
         return HStack(spacing: 5) {
             Text(label)
                 .font(theme.typography.liveReadoutLabel)
-                .tracking(0.6)
+                .tracking(theme.metrics.labelTracking)
                 .foregroundStyle(palette.textSecondary)
             Text(value)
                 .font(theme.typography.liveReadoutValue)
@@ -417,7 +392,7 @@ public struct StylesPad2DView: View {
     private var paletteSectionContent: some View {
         let metrics = theme.metrics
 
-        return VStack(spacing: 14) {
+        return VStack(spacing: 10) {
             ZStack {
                 dotMatrixPad2D
                     .opacity(isScrubbingPalette ? 0.0 : 1.0)
@@ -566,22 +541,23 @@ public struct StylesPad2DView: View {
                         recipe.styleColor = coords.color
                         recipe.styleTone = coords.tone
                     }
-                    .onEnded { _ in
+                    .onEnded { drag in
+                        // The pad reacts on touch-down, so this drag owns every tap: detect the double tap here
+                        let isTap = hypot(drag.translation.width, drag.translation.height) < 6
+                        let isDoubleTap = isTap && lastPadTap.map { drag.time.timeIntervalSince($0) < 0.35 } == true
+                        lastPadTap = isTap && !isDoubleTap ? drag.time : nil
                         withAnimation(.spring(response: 0.32, dampingFraction: 0.80)) {
                             isDraggingPad = false
+                            if isDoubleTap {
+                                recipe.styleTone = profile.defaultTone
+                                recipe.styleColor = profile.isMonochrome ? 0.0 : profile.defaultColor
+                            }
                         }
+                        if isDoubleTap { Haptics.detent() }
                         hitOriginDetent = false
                         onCommit()
                     }
             )
-            .onTapGesture(count: 2) {
-                Haptics.detent()
-                withAnimation(.spring(response: 0.32, dampingFraction: 0.80)) {
-                    recipe.styleTone = profile.defaultTone
-                    recipe.styleColor = profile.isMonochrome ? 0.0 : profile.defaultColor
-                }
-                onCommit()
-            }
         }
         .frame(width: metrics.padSize, height: metrics.padSize)
         .accessibilityLabel("Pad 2D de Tom e Cor")
@@ -654,7 +630,7 @@ public struct StylesPad2DView: View {
             Haptics.lightTap()
         }
         let start = paletteDragStartValue ?? recipe.stylePalette
-        let next = min(max(start + (translationX / 2.2), 0.0), 100.0)
+        let next = min(max(start - translationX / Double(PrecisionRuler.span(tickCount: 51)) * 100.0, 0.0), 100.0)
         recipe.stylePalette = next
         let step = Int(next.rounded())
         if step != lastPaletteStep {
@@ -751,15 +727,16 @@ public struct StylesPad2DView: View {
                 VStack(spacing: 8) {
                     textureCircleGlyph(mode: mode, isActive: isSelected)
                         .frame(width: metrics.textureOrbSize, height: metrics.textureOrbSize)
+                        .luminaOrb(isActive: isSelected)
 
                     Text(mode.buttonLabel)
-                        .font(isSelected ? theme.typography.textureButtonLabelActive : theme.typography.textureButtonLabel)
-                        .tracking(0.3)
+                        .font(theme.typography.orbLabel)
+                        .tracking(0.2)
                         .foregroundStyle(isSelected ? palette.textPrimary : palette.textSecondary)
                         .multilineTextAlignment(.center)
                         .lineLimit(2)
                         .minimumScaleFactor(0.8)
-                        .frame(height: 24, alignment: .top)
+                        .frame(height: 28, alignment: .top)
                 }
             }
             .buttonStyle(.plain)
@@ -775,6 +752,7 @@ public struct StylesPad2DView: View {
                 .onTapGesture {
                     guard showMiniTicks else { return }
                     Haptics.lightTap()
+                    textureDragStartValue = nil
                     withAnimation(.spring(response: 0.30, dampingFraction: 0.82)) {
                         isScrubbingTexture = true
                     }
@@ -808,21 +786,19 @@ public struct StylesPad2DView: View {
                 onCommit()
             } label: {
                 VStack(spacing: 8) {
-                    ZStack {
-                        textureOrbBackground(isActive: isActive)
-                        GrainMatrixGlyph(color: isActive ? palette.activeOrbIcon : palette.textSecondary)
-                            .frame(width: 22, height: 22)
-                    }
-                    .frame(width: metrics.textureOrbSize, height: metrics.textureOrbSize)
+                    GrainMatrixGlyph(color: isActive ? palette.activeOrbIcon : palette.textPrimary)
+                        .frame(width: 22, height: 22)
+                        .frame(width: metrics.textureOrbSize, height: metrics.textureOrbSize)
+                        .luminaOrb(isActive: isActive)
 
                     Text("GRANULAR")
-                        .font(isActive ? theme.typography.textureButtonLabelActive : theme.typography.textureButtonLabel)
-                        .tracking(0.3)
+                        .font(theme.typography.orbLabel)
+                        .tracking(0.2)
                         .foregroundStyle(isActive ? palette.textPrimary : palette.textSecondary)
                         .multilineTextAlignment(.center)
                         .lineLimit(2)
                         .minimumScaleFactor(0.8)
-                        .frame(height: 24, alignment: .top)
+                        .frame(height: 28, alignment: .top)
                 }
             }
             .buttonStyle(.plain)
@@ -836,11 +812,9 @@ public struct StylesPad2DView: View {
     @ViewBuilder
     private func textureCircleGlyph(mode: PhotoTextureMode, isActive: Bool) -> some View {
         let palette = theme.palette
-        let iconColor = isActive ? palette.activeOrbIcon : palette.textSecondary
+        let iconColor = isActive ? palette.activeOrbIcon : palette.textPrimary
 
-        ZStack {
-            textureOrbBackground(isActive: isActive)
-
+        Group {
             switch mode {
             case .standard:
                 Image(systemName: "circle.slash")
@@ -858,20 +832,6 @@ public struct StylesPad2DView: View {
                     .font(theme.typography.iconTexture)
                     .foregroundStyle(iconColor)
             }
-        }
-    }
-
-    @ViewBuilder
-    private func textureOrbBackground(isActive: Bool) -> some View {
-        let palette = theme.palette
-        if isActive {
-            Circle()
-                .fill(palette.activeOrbSurface)
-                .shadow(color: palette.shadowSoft, radius: 6, y: 2)
-        } else {
-            Circle()
-                .fill(palette.inactiveOrbSurface)
-                .luminaGlass(in: Circle(), interactive: true)
         }
     }
 
@@ -894,12 +854,13 @@ public struct StylesPad2DView: View {
     private func handleTextureDragChanged(_ translationX: Double) {
         if !isScrubbingTexture {
             isScrubbingTexture = true
-            textureDragStartValue = recipe.textureIntensity
             lastTextureStep = Int(recipe.textureIntensity.rounded())
             Haptics.lightTap()
         }
+        // The ruler can already be open (tap on the mini bar): capture the start on the first movement either way
         let start = textureDragStartValue ?? recipe.textureIntensity
-        let next = min(max(start + (translationX / 2.2), 0.0), 100.0)
+        textureDragStartValue = start
+        let next = min(max(start - translationX / Double(PrecisionRuler.span(tickCount: 51)) * 100.0, 0.0), 100.0)
         recipe.textureIntensity = next
         let step = Int(next.rounded())
         if step != lastTextureStep {
@@ -917,7 +878,7 @@ public struct StylesPad2DView: View {
         onCommit()
     }
 
-    // MARK: - Full-Width Sliding Precision Horizontal Ruler (Matches Video 00:23–00:25)
+    // MARK: - Full-Width Sliding Ruler + Large Number
 
     private func slidingPrecisionRuler(
         value: Double,
@@ -935,59 +896,7 @@ public struct StylesPad2DView: View {
                 .foregroundStyle(palette.textPrimary)
                 .contentTransition(.numericText())
 
-            GeometryReader { geo in
-                let width = max(geo.size.width, 1)
-                let tickCount = 51
-                let spacing: CGFloat = 7.2
-                let totalSpan = CGFloat(tickCount - 1) * spacing
-                let shift = (0.5 - CGFloat(normalized)) * totalSpan
-
-                ZStack {
-                    Canvas { context, size in
-                        let centerX = size.width * 0.5
-                        let baselineY = size.height * 0.52
-
-                        for i in 0..<tickCount {
-                            let x = centerX + (CGFloat(i) - CGFloat(tickCount - 1) * 0.5) * spacing + shift
-                            guard x >= -6, x <= size.width + 6 else { continue }
-
-                            let isMajor = (i % 5 == 0)
-                            let tickHeight: CGFloat = isMajor ? 18 : 11
-                            let rect = CGRect(
-                                x: x - 0.85,
-                                y: baselineY - tickHeight * 0.5,
-                                width: 1.7,
-                                height: tickHeight
-                            )
-
-                            let edgeRatio = abs(x - centerX) / max(size.width * 0.5, 1)
-                            let edgeAlpha = max(0.0, 1.0 - Double(edgeRatio) * 1.05)
-
-                            // Ticks from 0 up to the active needle carry subtle amber/gold emphasis
-                            let tickFraction = Double(i) / Double(tickCount - 1)
-                            let isInActiveSpan = tickFraction <= normalized + 0.005
-                            let nearNeedle = abs(x - centerX) < spacing * 0.75
-
-                            let color: Color
-                            if nearNeedle {
-                                color = palette.rulerNeedle.opacity(edgeAlpha)
-                            } else if isInActiveSpan {
-                                color = palette.rulerTickInactive.opacity(edgeAlpha * (isMajor ? 1.25 : 0.95))
-                            } else {
-                                color = palette.rulerTickInactive.opacity(edgeAlpha * (isMajor ? 0.90 : 0.55))
-                            }
-
-                            context.fill(Path(roundedRect: rect, cornerRadius: 0.85), with: .color(color))
-                        }
-                    }
-
-                    // Fixed center golden/amber indicator needle (matches video 00:23–00:25)
-                    Capsule()
-                        .fill(palette.rulerNeedle)
-                        .frame(width: 2.2, height: 28)
-                        .position(x: width * 0.5, y: geo.size.height * 0.52)
-                }
-                .contentShape(Rectangle())
+            PrecisionRuler(fraction: normalized)
                 .gesture(
                     DragGesture(minimumDistance: 0)
                         .onChanged { drag in
@@ -997,8 +906,7 @@ public struct StylesPad2DView: View {
                             onDragEnded()
                         }
                 )
-            }
-            .frame(height: 36)
+                .frame(height: theme.metrics.rulerHeight)
         }
         .frame(maxWidth: .infinity)
     }
@@ -1015,10 +923,10 @@ public struct StylesPad2DView: View {
         let rendered = await ImagePipeline.shared.renderStyleThumbnailsAsync(
             source: ci,
             baseRecipe: recipe,
-            styles: carouselStyles,
-            thumbnailDimension: 140,
-            sourceKey: thumbnailBaseKey
+            masks: semanticMasks,
+            styles: carouselStyles
         )
+        guard !Task.isCancelled else { return }
         styleThumbnails = rendered
     }
 }

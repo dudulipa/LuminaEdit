@@ -1,6 +1,24 @@
 import SwiftUI
 import LuminaEditShared
 
+private struct AdjustmentParameter: Identifiable {
+    let id: String
+    let icon: String
+    let keyPath: WritableKeyPath<EditRecipe, Double>
+    var range: ClosedRange<Double> = -1...1
+    var defaultValue = 0.0
+    var displayMultiplier = 100.0
+    var decimals = 0
+    var unit = ""
+
+    /// -1...1 distance from the default, for the ring around the button.
+    func progress(in recipe: EditRecipe) -> Double {
+        let value = recipe[keyPath: keyPath]
+        let reach = value < defaultValue ? defaultValue - range.lowerBound : range.upperBound - defaultValue
+        return reach > 0 ? (value - defaultValue) / reach : 0
+    }
+}
+
 private enum AdjustmentGroup: String, CaseIterable, Identifiable {
     case light = "Luz"
     case color = "Cor"
@@ -8,245 +26,123 @@ private enum AdjustmentGroup: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
-    var iconName: String {
+    var parameters: [AdjustmentParameter] {
         switch self {
-        case .light: return "sun.max"
-        case .color: return "paintpalette"
-        case .detail: return "sparkle.magnifyingglass"
+        case .light:
+            return [
+                AdjustmentParameter(id: "Exposição", icon: "plusminus.circle", keyPath: \.exposure, range: -3...3, displayMultiplier: 1, decimals: 2, unit: " EV"),
+                AdjustmentParameter(id: "Contraste", icon: "circle.lefthalf.filled", keyPath: \.contrast),
+                AdjustmentParameter(id: "Altas Luzes", icon: "circle.tophalf.filled", keyPath: \.highlights),
+                AdjustmentParameter(id: "Sombras", icon: "circle.bottomhalf.filled", keyPath: \.shadows),
+                AdjustmentParameter(id: "Brancos", icon: "circle", keyPath: \.whites),
+                AdjustmentParameter(id: "Pretos", icon: "circle.fill", keyPath: \.blacks)
+            ]
+        case .color:
+            return [
+                AdjustmentParameter(id: "Temperatura", icon: "thermometer.medium", keyPath: \.temperature),
+                AdjustmentParameter(id: "Matiz", icon: "drop.halffull", keyPath: \.tint),
+                AdjustmentParameter(id: "Vibração", icon: "sparkles", keyPath: \.vibrance),
+                AdjustmentParameter(id: "Saturação", icon: "drop.fill", keyPath: \.saturation)
+            ]
+        case .detail:
+            return [
+                AdjustmentParameter(id: "Nitidez", icon: "triangle", keyPath: \.sharpness, range: 0...1),
+                AdjustmentParameter(id: "Vinheta", icon: "camera.aperture", keyPath: \.vignette),
+                AdjustmentParameter(id: "Grão", icon: "circle.grid.3x3.fill", keyPath: \.grainAmount, range: 0...1),
+                AdjustmentParameter(id: "Tamanho", icon: "circle.grid.2x2", keyPath: \.grainSize, range: 0...100, defaultValue: 50, displayMultiplier: 1)
+            ]
         }
     }
 }
 
-/// Compact one-handed precision adjustment tray organized across Light, Color, and Detail/Texture.
-public struct AdjustmentsSheet: View {
+/// Luz / Cor / Detalhe: pick a parameter, turn one dial. Textures live only in Estilos › TEXTURA.
+struct AdjustmentsSheet: View {
     @Environment(ThemeManager.self) private var theme
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     @Binding var recipe: EditRecipe
     let onCommit: () -> Void
 
-    @State private var activeGroup: AdjustmentGroup = .light
-    @Namespace private var groupNamespace
+    @State private var group: AdjustmentGroup = .light
+    @State private var selectedID = "Exposição"
 
-    public init(recipe: Binding<EditRecipe>, onCommit: @escaping () -> Void) {
-        self._recipe = recipe
-        self.onCommit = onCommit
+    private var selected: AdjustmentParameter {
+        group.parameters.first(where: { $0.id == selectedID }) ?? group.parameters[0]
     }
 
-    private func groupHasEdits(_ group: AdjustmentGroup) -> Bool {
-        let eps = 0.004
-        switch group {
-        case .light:
-            return abs(recipe.exposure) > eps
-                || abs(recipe.contrast) > eps
-                || abs(recipe.highlights) > eps
-                || abs(recipe.shadows) > eps
-                || abs(recipe.whites) > eps
-                || abs(recipe.blacks) > eps
-        case .color:
-            return abs(recipe.temperature) > eps
-                || abs(recipe.tint) > eps
-                || abs(recipe.vibrance) > eps
-                || abs(recipe.saturation) > eps
-        case .detail:
-            return recipe.sharpness > eps
-                || abs(recipe.vignette) > eps
-                || recipe.grainAmount > eps
-                || recipe.isGrainEnabled
-                || recipe.textureMode != .standard
+    var body: some View {
+        let metrics = theme.metrics
+        let parameter = selected
+
+        VStack(spacing: metrics.spacingSM) {
+            LuminaSegmentedControl(
+                items: AdjustmentGroup.allCases,
+                selection: $group,
+                title: \.rawValue,
+                hasIndicator: { group in group.parameters.contains { abs($0.progress(in: recipe)) > 0.004 } }
+            )
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(alignment: .top, spacing: metrics.spacingXS) {
+                    ForEach(group.parameters) { item in
+                        parameterButton(item, isSelected: item.id == parameter.id)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .scrollClipDisabled()
+            .defaultScrollAnchor(.center, for: .alignment)
+
+            PrecisionDial(
+                title: parameter.id,
+                value: $recipe[dynamicMember: parameter.keyPath],
+                range: parameter.range,
+                defaultValue: parameter.defaultValue,
+                displayMultiplier: parameter.displayMultiplier,
+                decimals: parameter.decimals,
+                unit: parameter.unit,
+                onCommit: onCommit
+            )
+            // A fresh dial per parameter: no drag state or number animation carries over
+            .id(parameter.id)
         }
     }
 
-    public var body: some View {
+    private func parameterButton(_ item: AdjustmentParameter, isSelected: Bool) -> some View {
         let palette = theme.palette
         let metrics = theme.metrics
+        let progress = item.progress(in: recipe)
 
-        VStack(spacing: 10) {
-            // Compact Liquid Glass segmented sub-category bar
-            HStack(spacing: 4) {
-                ForEach(AdjustmentGroup.allCases) { group in
-                    let isSelected = (activeGroup == group)
-                    Button {
-                        Haptics.selection()
-                        withAnimation(.spring(response: 0.26, dampingFraction: 0.84)) {
-                            activeGroup = group
-                        }
-                    } label: {
-                        HStack(spacing: 5) {
-                            if !dynamicTypeSize.isAccessibilitySize {
-                                Image(systemName: group.iconName)
-                                    .font(.system(size: 11.5, weight: .semibold))
-                            }
-                            Text(group.rawValue)
-                                .font(theme.typography.captionEmphasized)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.75)
-                            if groupHasEdits(group) {
-                                Circle()
-                                    .fill(palette.accent)
-                                    .frame(width: 4.5, height: 4.5)
-                            }
-                        }
-                        .foregroundStyle(isSelected ? palette.textPrimary : palette.textSecondary)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 32)
-                        .background {
-                            if isSelected {
-                                Capsule()
-                                    .fill(palette.glassSelectionFill)
-                                    .matchedGeometryEffect(id: "adjGroupPill", in: groupNamespace)
-                            }
-                        }
-                        .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                }
+        return Button {
+            Haptics.selection()
+            withAnimation(.snappy(duration: 0.22)) {
+                selectedID = item.id
             }
-            .padding(3)
-            .luminaGlassCapsule(interactive: true)
-
-            // Scrollable precision sliders
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(spacing: metrics.spacingSM) {
-                    switch activeGroup {
-                    case .light:
-                        HapticSlider(
-                            title: "Exposição",
-                            value: $recipe.exposure,
-                            range: -3.0...3.0,
-                            defaultValue: 0.0,
-                            unitSuffix: " EV",
-                            displayMultiplier: 1.0,
-                            decimals: 2,
-                            onCommit: onCommit
-                        )
-                        HapticSlider(
-                            title: "Contraste",
-                            value: $recipe.contrast,
-                            range: -1.0...1.0,
-                            onCommit: onCommit
-                        )
-                        HapticSlider(
-                            title: "Altas Luzes",
-                            value: $recipe.highlights,
-                            range: -1.0...1.0,
-                            onCommit: onCommit
-                        )
-                        HapticSlider(
-                            title: "Sombras",
-                            value: $recipe.shadows,
-                            range: -1.0...1.0,
-                            onCommit: onCommit
-                        )
-                        HapticSlider(
-                            title: "Brancos",
-                            value: $recipe.whites,
-                            range: -1.0...1.0,
-                            onCommit: onCommit
-                        )
-                        HapticSlider(
-                            title: "Pretos",
-                            value: $recipe.blacks,
-                            range: -1.0...1.0,
-                            onCommit: onCommit
-                        )
-
-                    case .color:
-                        HapticSlider(
-                            title: "Temperatura",
-                            value: $recipe.temperature,
-                            range: -1.0...1.0,
-                            onCommit: onCommit
-                        )
-                        HapticSlider(
-                            title: "Matiz",
-                            value: $recipe.tint,
-                            range: -1.0...1.0,
-                            onCommit: onCommit
-                        )
-                        HapticSlider(
-                            title: "Vibração",
-                            value: $recipe.vibrance,
-                            range: -1.0...1.0,
-                            onCommit: onCommit
-                        )
-                        HapticSlider(
-                            title: "Saturação",
-                            value: $recipe.saturation,
-                            range: -1.0...1.0,
-                            onCommit: onCommit
-                        )
-
-                    case .detail:
-                        HapticSlider(
-                            title: "Nitidez",
-                            value: $recipe.sharpness,
-                            range: 0.0...1.0,
-                            defaultValue: 0.0,
-                            onCommit: onCommit
-                        )
-                        HapticSlider(
-                            title: "Vinheta Óptica",
-                            value: $recipe.vignette,
-                            range: -1.0...1.0,
-                            onCommit: onCommit
-                        )
-                        HapticSlider(
-                            title: "Grão Inteligente",
-                            value: $recipe.grainAmount,
-                            range: 0.0...1.0,
-                            defaultValue: 0.0,
-                            onCommit: onCommit
-                        )
-                        HapticSlider(
-                            title: "Tamanho do Grão",
-                            value: $recipe.grainSize,
-                            range: 0.0...100.0,
-                            defaultValue: 50.0,
-                            displayMultiplier: 1.0,
-                            onCommit: onCommit
-                        )
-
-                        // Clean Texture Mode quick selector synced with Photographic Styles 3 Texture
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("Textura Óptica")
-                                .font(theme.typography.label)
-                                .foregroundStyle(recipe.textureMode != .standard ? palette.textPrimary : palette.textSecondary)
-
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 6) {
-                                    ForEach(PhotoTextureMode.allCases) { mode in
-                                        let selected = (recipe.textureMode == mode)
-                                        Button {
-                                            Haptics.selection()
-                                            recipe.applyTextureMode(mode)
-                                            onCommit()
-                                        } label: {
-                                            Text(mode.displayName)
-                                                .font(theme.typography.captionEmphasized)
-                                                .foregroundStyle(selected ? palette.textPrimary : palette.textSecondary)
-                                                .padding(.horizontal, 11)
-                                                .padding(.vertical, 6)
-                                                .background(
-                                                    Capsule().fill(selected ? palette.glassSelectionFill : palette.surfaceElevated)
-                                                )
-                                                .overlay(
-                                                    Capsule().strokeBorder(
-                                                        selected ? palette.accent : palette.hairline,
-                                                        lineWidth: selected ? 1.0 : metrics.hairline
-                                                    )
-                                                )
-                                        }
-                                        .buttonStyle(.plain)
-                                    }
-                                }
-                            }
-                        }
-                        .padding(.top, 2)
+        } label: {
+            VStack(spacing: metrics.spacingXXS) {
+                Image(systemName: item.icon)
+                    .font(theme.typography.iconOrb)
+                    .foregroundStyle(isSelected ? palette.activeOrbIcon : palette.textPrimary)
+                    .frame(width: metrics.touchTarget, height: metrics.touchTarget)
+                    .luminaOrb(isActive: isSelected)
+                    .overlay {
+                        Circle()
+                            .trim(from: 0, to: abs(progress))
+                            .stroke(palette.accent, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                            .rotationEffect(.degrees(-90))
+                            .scaleEffect(x: progress < 0 ? -1 : 1)
+                            .padding(-2)
+                            .opacity(abs(progress) > 0.004 ? 1 : 0)
                     }
-                }
-                .padding(.vertical, 2)
+                Text(item.id)
+                    .font(theme.typography.orbLabel)
+                    .foregroundStyle(isSelected ? palette.textPrimary : palette.textSecondary)
+                    .lineLimit(1)
+                    .fixedSize()
             }
+            .frame(minWidth: 62)
         }
+        .buttonStyle(.plain)
+        .accessibilityLabel(item.id)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
