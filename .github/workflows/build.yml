@@ -190,6 +190,16 @@ jobs:
     name: Simulator Screenshots Matrix
     needs: unit-tests
     runs-on: macos-26
+    strategy:
+      fail-fast: false
+      matrix:
+        # One simulator per set: 12 screens each, in parallel
+        include:
+          - { set: light, appearance: light, theme: light, content_size: large }
+          - { set: darkGray, appearance: dark, theme: darkGray, content_size: large }
+          - { set: megaDark, appearance: dark, theme: megaDark, content_size: large }
+          # UICTContentSizeCategoryAccessibilityL
+          - { set: a11y, appearance: dark, theme: darkGray, content_size: accessibility-large }
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -290,8 +300,8 @@ jobs:
           }
 
           # Warm-up launch: the first run compiles shaders and would be captured blank
-          xcrun simctl ui "$SIM_UDID" content_size large
-          xcrun simctl launch --terminate-running-process "$SIM_UDID" "$BUNDLE_ID" -useMockData -initialTab home -appTheme darkGray
+          xcrun simctl ui "$SIM_UDID" content_size "${{ matrix.content_size }}"
+          xcrun simctl launch --terminate-running-process "$SIM_UDID" "$BUNDLE_ID" -useMockData -initialTab home -appTheme "${{ matrix.theme }}"
           sleep 25
 
           SCENARIOS="editor-styles-carousel-subtons editor-styles-carousel-ambiente editor-styles-palette-idle editor-styles-palette-dragging editor-styles-texture-film-grain editor-styles-texture-ruler editor-adjustments editor-crop editor-export"
@@ -306,27 +316,21 @@ jobs:
             done
           }
 
-          capture_all light light light
-          capture_all darkGray dark darkGray
-          capture_all megaDark dark megaDark
+          capture_all "${{ matrix.set }}" "${{ matrix.appearance }}" "${{ matrix.theme }}"
 
-          # UICTContentSizeCategoryAccessibilityL
-          xcrun simctl ui "$SIM_UDID" content_size accessibility-large
-          capture_all a11y dark darkGray
-
-          test "$(ls screenshots/*.png | wc -l)" -eq 48
+          test "$(ls screenshots/*.png | wc -l)" -eq 12
           ls -lh screenshots/
 
       - name: Upload Simulator Screenshots
         uses: actions/upload-artifact@v4
         with:
-          name: simulator-screenshots
+          name: simulator-screenshots-${{ matrix.set }}
           path: screenshots/
 
       - name: Upload Simulator Build Log on Failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: simulator-screenshots-failure-log
+          name: simulator-screenshots-failure-log-${{ matrix.set }}
           path: simulator-build.log
           if-no-files-found: ignore

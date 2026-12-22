@@ -142,6 +142,8 @@ public struct HomeView: View {
     @ViewBuilder
     private var heroActions: some View {
         let metrics = theme.metrics
+        let labelFont = theme.typography.label
+        let labelColor = theme.palette.textOnPhoto
 
         if let hero = heroProject {
             LuminaGlassPillButton("Continuar", systemName: "slider.horizontal.3", prominent: true) {
@@ -153,9 +155,9 @@ public struct HomeView: View {
 
         PhotosPicker(selection: $pickerItem, matching: .images, preferredItemEncoding: .current, photoLibrary: .shared()) {
             Label("Importar", systemImage: "plus")
-                .font(theme.typography.label)
+                .font(labelFont)
                 .lineLimit(1)
-                .foregroundStyle(theme.palette.textOnPhoto)
+                .foregroundStyle(labelColor)
                 .padding(.horizontal, metrics.spacingMD)
                 .frame(minHeight: metrics.touchTarget)
                 .contentShape(Capsule())

@@ -183,7 +183,8 @@ public struct CropControlsTray: View {
                 HStack(spacing: metrics.spacingXS) {
                     geometryButton("rotate.right", "Girar 90 graus") {
                         // The frame turns with the photo: a new image shape needs the chosen aspect fitted again
-                        recipe.quarterTurns = (recipe.quarterTurns + 1) % 4
+                        // The pipeline turns before it mirrors, so with a single mirror the turn runs the other way
+                        recipe.quarterTurns = (recipe.quarterTurns + (recipe.flipHorizontal != recipe.flipVertical ? 3 : 1)) % 4
                         recipe.cropRect = CropMath.centeredRect(for: recipe.aspectRatio, imageAspect: 1 / Double(imageAspectRatio))
                     }
                     geometryButton("arrow.left.and.right.righttriangle.left.righttriangle.right", "Espelhar na horizontal", isActive: recipe.flipHorizontal) {
