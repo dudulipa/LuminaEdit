@@ -179,7 +179,7 @@ public struct CropControlsTray: View {
         let metrics = theme.metrics
 
         VStack(spacing: metrics.spacingSM) {
-            LuminaGlassGroup(spacing: metrics.spacingXS) {
+            GlassEffectContainer(spacing: metrics.spacingXS) {
                 HStack(spacing: metrics.spacingXS) {
                     geometryButton("rotate.right", "Girar 90 graus") {
                         // The frame turns with the photo: a new image shape needs the chosen aspect fitted again

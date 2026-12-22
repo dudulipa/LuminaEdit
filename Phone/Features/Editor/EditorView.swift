@@ -349,7 +349,7 @@ public struct EditorView: View {
     private var historyAndToolsRow: some View {
         let metrics = theme.metrics
 
-        return LuminaGlassGroup(spacing: metrics.spacingXXS) {
+        return GlassEffectContainer(spacing: metrics.spacingXXS) {
             HStack(spacing: metrics.spacingXS) {
                 HStack(spacing: 0) {
                     historyButton("arrow.uturn.backward", "Desfazer", isEnabled: history.canUndo) {
