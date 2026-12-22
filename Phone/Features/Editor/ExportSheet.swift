@@ -72,6 +72,8 @@ public struct ExportSheet: View {
 
                     HStack(spacing: 6) {
                         Text(outputDocument.resolutionLabel)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.6)
                             .font(theme.typography.telemetry)
                             .monospacedDigit()
                             .foregroundStyle(palette.textSecondary)
