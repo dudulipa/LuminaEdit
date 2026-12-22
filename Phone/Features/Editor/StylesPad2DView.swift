@@ -929,14 +929,13 @@ public struct StylesPad2DView: View {
 
     private func loadLiveThumbnails() async {
         guard let ci = sourceImage else { return }
-        let rendered = await ImagePipeline.shared.renderStyleThumbnailsAsync(
-            source: ci,
-            baseRecipe: recipe,
-            masks: semanticMasks,
-            styles: carouselStyles
-        )
-        guard !Task.isCancelled else { return }
-        styleThumbnails = rendered
+        // Nearest to the current style first, each one shown as soon as it is ready
+        let center = carouselStyles.firstIndex(of: recipe.styleID) ?? 0
+        let nearestFirst = carouselStyles.indices.sorted { abs($0 - center) < abs($1 - center) }.map { carouselStyles[$0] }
+        let stream = ImagePipeline.shared.styleThumbnails(source: ci, baseRecipe: recipe, masks: semanticMasks, styles: nearestFirst)
+        for await (style, image) in stream {
+            styleThumbnails[style] = image
+        }
     }
 }
 

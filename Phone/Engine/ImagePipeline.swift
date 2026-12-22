@@ -331,34 +331,32 @@ public final class ImagePipeline: @unchecked Sendable {
 
     /// Live carousel previews: the open photo through the same `renderCIImage` as the viewport and the export,
     /// once per Photographic Style, at thumbnail scale.
-    public func renderStyleThumbnailsAsync(
+    public func styleThumbnails(
         source: CIImage,
         baseRecipe: EditRecipe,
         masks: SemanticMaskSet?,
         styles: [PhotographicStyleID] = PhotographicStyleID.carouselOrder,
         thumbnailDimension: CGFloat = 180
-    ) async -> [PhotographicStyleID: UIImage] {
+    ) -> AsyncStream<(PhotographicStyleID, UIImage)> {
         let box = SendableCIImageBox(image: source)
-        let worker = Task.detached(priority: .userInitiated) { [self] in
-            autoreleasepool {
+        return AsyncStream { continuation in
+            let worker = Task.detached(priority: .userInitiated) { [self] in
                 let proxy = materialize(makePreviewProxy(from: box.image, maxLongEdge: thumbnailDimension * 1.4))
-                var results: [PhotographicStyleID: UIImage] = [:]
-                results.reserveCapacity(styles.count)
                 for style in styles where !Task.isCancelled {
-                    var recipe = baseRecipe
-                    recipe.applyStyle(style)
-                    // Grain cells are finer than a thumbnail pixel: they would only alias into noise
-                    recipe.isGrainEnabled = false
-                    recipe.grainAmount = 0
-                    results[style] = renderUIImage(source: proxy, recipe: recipe, masks: masks, maxDimension: thumbnailDimension * 1.4)
+                    autoreleasepool {
+                        var recipe = baseRecipe
+                        recipe.applyStyle(style)
+                        // Grain cells are finer than a thumbnail pixel: they would only alias into noise
+                        recipe.isGrainEnabled = false
+                        recipe.grainAmount = 0
+                        if let image = renderUIImage(source: proxy, recipe: recipe, masks: masks, maxDimension: thumbnailDimension * 1.4) {
+                            continuation.yield((style, image))
+                        }
+                    }
                 }
-                return results
+                continuation.finish()
             }
-        }
-        return await withTaskCancellationHandler {
-            await worker.value
-        } onCancel: {
-            worker.cancel()
+            continuation.onTermination = { _ in worker.cancel() }
         }
     }
 

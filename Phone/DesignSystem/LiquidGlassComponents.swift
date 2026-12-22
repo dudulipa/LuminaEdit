@@ -77,7 +77,7 @@ struct LuminaSegmentedControl<Item: Identifiable & Equatable>: View {
                     .background {
                         if isSelected {
                             Capsule()
-                                .fill(palette.segmentedSelectedFill)
+                                .fill(palette.glassSelectionFill)
                                 .matchedGeometryEffect(id: "selection", in: namespace)
                         }
                     }

@@ -294,9 +294,20 @@ jobs:
                 -appTheme "$theme"
             fi
 
+            # Runner speed varies a lot: wait until two shots 5 s apart match and the launch screen is gone
+            local previous="" current=""
             sleep 8
-            xcrun simctl io "$SIM_UDID" screenshot "screenshots/${file}.png"
-            echo "Captured screenshots/${file}.png"
+            for _ in $(seq 1 12); do
+              xcrun simctl io "$SIM_UDID" screenshot "screenshots/${file}.png"
+              current=$(md5 -q "screenshots/${file}.png")
+              if [ "$current" = "$previous" ] && [ "$(stat -f%z "screenshots/${file}.png")" -gt 150000 ]; then
+                echo "Captured screenshots/${file}.png"
+                return
+              fi
+              previous="$current"
+              sleep 5
+            done
+            echo "::warning::${file} never settled; kept the last frame"
           }
 
           # Warm-up launch: the first run compiles shaders and would be captured blank

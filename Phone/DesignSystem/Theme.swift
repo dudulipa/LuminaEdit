@@ -68,7 +68,6 @@ public struct LuminaPalette: Sendable {
 
     /// Crisp translucent selection highlight inside native Liquid Glass capsules.
     public let glassSelectionFill: Color
-    public let segmentedSelectedFill: Color
 
     /// High-contrast circular surface for active Texture / Grain buttons.
     public let activeOrbSurface: Color
@@ -121,9 +120,8 @@ public struct LuminaPalette: Sendable {
                 confirmPillFill: Color(red: 0.985, green: 0.825, blue: 0.140),
                 confirmPillText: Color(red: 0.085, green: 0.085, blue: 0.095),
                 glassSelectionFill: Color.black.opacity(0.08),
-                segmentedSelectedFill: Color.white,
-                activeOrbSurface: Color.white,
-                activeOrbIcon: Color(red: 0.080, green: 0.080, blue: 0.090),
+                activeOrbSurface: Color(red: 0.110, green: 0.110, blue: 0.120),
+                activeOrbIcon: Color.white,
                 rulerTickActive: Color(red: 0.935, green: 0.720, blue: 0.080),
                 rulerTickInactive: Color.black.opacity(0.20),
                 padVignette: Color.black.opacity(0.20),
@@ -163,7 +161,6 @@ public struct LuminaPalette: Sendable {
                 confirmPillFill: Color(red: 0.975, green: 0.805, blue: 0.200),
                 confirmPillText: Color(red: 0.060, green: 0.055, blue: 0.045),
                 glassSelectionFill: Color.white.opacity(0.16),
-                segmentedSelectedFill: Color.white.opacity(0.18),
                 activeOrbSurface: Color(red: 0.960, green: 0.960, blue: 0.970),
                 activeOrbIcon: Color(red: 0.075, green: 0.075, blue: 0.085),
                 rulerTickActive: Color(red: 0.965, green: 0.765, blue: 0.240),
@@ -205,7 +202,6 @@ public struct LuminaPalette: Sendable {
                 confirmPillFill: Color(red: 0.980, green: 0.815, blue: 0.210),
                 confirmPillText: Color(red: 0.045, green: 0.040, blue: 0.032),
                 glassSelectionFill: Color.white.opacity(0.17),
-                segmentedSelectedFill: Color.white.opacity(0.18),
                 activeOrbSurface: Color(red: 0.975, green: 0.975, blue: 0.985),
                 activeOrbIcon: Color(red: 0.055, green: 0.055, blue: 0.065),
                 rulerTickActive: Color(red: 0.975, green: 0.780, blue: 0.255),
@@ -304,7 +300,7 @@ public struct LuminaMetrics: Sendable {
     public let textureDividerWidth: CGFloat = 1
     public let textureDividerHeight: CGFloat = 38
 
-    public let editorHeaderHeight: CGFloat = 86
+    public let editorHeaderHeight: CGFloat = 94
     public let editorWorkspaceHeight: CGFloat = 264
     public let editorControlSize: CGFloat = 38
     public let segmentHeight: CGFloat = 30

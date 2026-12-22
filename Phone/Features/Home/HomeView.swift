@@ -7,6 +7,7 @@ public struct HomeView: View {
     @Environment(ThemeManager.self) private var theme
     @Environment(PhotoLibraryService.self) private var photoService
     @Environment(ProjectRepository.self) private var repository
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     let onOpenProject: (ProjectDocument) -> Void
     let onSwitchToDevice: () -> Void
@@ -99,18 +100,6 @@ public struct HomeView: View {
 
         return photoTile(heroImage)
             .frame(minHeight: metrics.homeHeroHeight)
-            .overlay {
-                LinearGradient(
-                    stops: [
-                        .init(color: .clear, location: 0.40),
-                        .init(color: palette.photoScrimBottom.opacity(0.45), location: 0.68),
-                        .init(color: palette.photoScrimBottom, location: 1)
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                .allowsHitTesting(false)
-            }
             .overlay(alignment: .bottomLeading) {
                 VStack(alignment: .leading, spacing: metrics.spacingSM) {
                     VStack(alignment: .leading, spacing: 3) {
@@ -131,6 +120,21 @@ public struct HomeView: View {
                     }
                 }
                 .padding(metrics.spacingLG)
+                .padding(.top, metrics.homeHeroHeight * 0.2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background {
+                    // Attached to the text, so it stays readable at any text size
+                    LinearGradient(
+                        stops: [
+                            .init(color: .clear, location: 0),
+                            .init(color: palette.photoScrimBottom.opacity(0.6), location: 0.4),
+                            .init(color: palette.photoScrimBottom, location: 1)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .allowsHitTesting(false)
+                }
             }
             .clipShape(shape)
             .overlay {
@@ -223,7 +227,7 @@ public struct HomeView: View {
                     .padding(metrics.spacingMD)
                     .background(palette.surface, in: shape)
             } else {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: metrics.spacingSM), count: 2), spacing: metrics.spacingMD) {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: metrics.spacingSM), count: dynamicTypeSize.isAccessibilitySize ? 1 : 2), spacing: metrics.spacingMD) {
                     ForEach(recents) { project in
                         Button {
                             Haptics.lightTap()
@@ -282,23 +286,25 @@ public struct HomeView: View {
             )
         }
 
-        var thumbnails: [UUID: UIImage] = [:]
+        await loadStylePreviews(hero: hero)
         for project in recents {
             guard !Task.isCancelled else { return }
-            thumbnails[project.id] = await photoService.projectPreview(project, maxDimension: 640)
+            recentThumbnails[project.id] = await photoService.projectPreview(project, maxDimension: 640)
         }
-        recentThumbnails = thumbnails
+    }
 
+    private func loadStylePreviews(hero: ProjectDocument?) async {
         let styleSource = hero?.source ?? .mockAsset(id: Self.sampleAssetID)
         guard let payload = await photoService.loadPreviewPayload(for: styleSource, maxDimension: 420), !Task.isCancelled else { return }
         var masks: SemanticMaskSet?
         if let hero {
             masks = await SemanticMaskEngine.shared.resolveMasks(for: payload, cacheKey: "preview_\(hero.id)")
         }
-        let rendered = await pipeline.renderStyleThumbnailsAsync(
+        let stream = ImagePipeline.shared.styleThumbnails(
             source: payload.ciImage, baseRecipe: hero?.recipe ?? .neutral, masks: masks, styles: Self.featuredStyles, thumbnailDimension: 300
         )
-        guard !Task.isCancelled else { return }
-        stylePreviews = rendered
+        for await (style, image) in stream {
+            stylePreviews[style] = image
+        }
     }
 }

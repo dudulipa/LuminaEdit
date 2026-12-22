@@ -6,6 +6,7 @@ public struct EditsLibraryView: View {
     @Environment(ThemeManager.self) private var theme
     @Environment(PhotoLibraryService.self) private var photoService
     @Environment(ProjectRepository.self) private var repository
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     let onOpenProject: (ProjectDocument) -> Void
     let onSwitchToDevice: () -> Void
@@ -30,10 +31,7 @@ public struct EditsLibraryView: View {
                         emptyArchiveState
                     } else {
                         LazyVGrid(
-                            columns: [
-                                GridItem(.flexible(), spacing: metrics.spacingSM),
-                                GridItem(.flexible(), spacing: metrics.spacingSM)
-                            ],
+                            columns: Array(repeating: GridItem(.flexible(), spacing: metrics.spacingSM), count: dynamicTypeSize.isAccessibilitySize ? 1 : 2),
                             spacing: metrics.spacingMD
                         ) {
                             ForEach(repository.projects) { project in
@@ -220,11 +218,9 @@ public struct EditsLibraryView: View {
     }
 
     private func renderProjectThumbnails() async {
-        var next: [UUID: UIImage] = [:]
         for project in repository.projects {
             guard !Task.isCancelled else { return }
-            next[project.id] = await photoService.projectPreview(project, maxDimension: 640)
+            thumbnails[project.id] = await photoService.projectPreview(project, maxDimension: 640)
         }
-        thumbnails = next
     }
 }

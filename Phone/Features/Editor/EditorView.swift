@@ -110,6 +110,7 @@ public struct EditorView: View {
                 .frame(height: metrics.editorHeaderHeight)
                 .padding(.horizontal, metrics.spacingMD)
                 .padding(.top, 2)
+                .zIndex(1) // the glass shadow falls over the viewport instead of being cut at its edge
 
             // Center GPU Photo Viewport (60/120fps EDR Metal)
             ZStack {
