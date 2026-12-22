@@ -769,6 +769,15 @@ public struct StylesPad2DView: View {
                             }
                         }
                 )
+                .accessibilityElement()
+                .accessibilityHidden(!showMiniTicks)
+                .accessibilityLabel("Intensidade da textura")
+                .accessibilityValue("\(Int(recipe.textureIntensity.rounded()))")
+                .accessibilityAdjustableAction { direction in
+                    let step = direction == .increment ? 5.0 : -5.0
+                    recipe.textureIntensity = min(max(recipe.textureIntensity + step, 0.0), 100.0)
+                    onCommit()
+                }
         }
     }
 
